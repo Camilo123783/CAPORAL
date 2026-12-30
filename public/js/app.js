@@ -9,6 +9,7 @@
   // Storage Keys
   const TOKEN_KEY = 'caporal_auth_token';
   const EXPIRES_KEY = 'caporal_auth_expires';
+  const USER_CACHE_KEY = 'caporal_auth_user';
 
   // Auth & Realtime State
   let authToken = null;
@@ -278,21 +279,42 @@
     return response;
   }
 
+  function readCookie(name) {
+    const cookies = document.cookie ? document.cookie.split(';') : [];
+    for (const c of cookies) {
+      const idx = c.indexOf('=');
+      if (idx === -1) continue;
+      if (c.slice(0, idx).trim() === name) {
+        return decodeURIComponent(c.slice(idx + 1).trim());
+      }
+    }
+    return null;
+  }
+
   function saveAuthSession(token, expiresAt, user) {
     authToken = token;
     sessionExpiresAt = expiresAt;
     currentUser = user;
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(EXPIRES_KEY, String(expiresAt));
-    localStorage.setItem('caporal_user_id', user.id);
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(EXPIRES_KEY, String(expiresAt));
+      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+      localStorage.setItem('caporal_user_id', user.id);
+    } catch (_) {}
+    const remainingSec = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
+    document.cookie = `caporal_session=${encodeURIComponent(token)}; Max-Age=${remainingSec}; Path=/; SameSite=Lax`;
   }
 
   function clearAuthSession() {
     authToken = null;
     sessionExpiresAt = null;
     currentUser = null;
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(EXPIRES_KEY);
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(EXPIRES_KEY);
+      localStorage.removeItem(USER_CACHE_KEY);
+    } catch (_) {}
+    document.cookie = 'caporal_session=; Max-Age=0; Path=/; SameSite=Lax';
     if (socket) {
       try { socket.disconnect(); } catch (_) {}
       socket = null;
@@ -437,17 +459,26 @@
   }
 
   async function bootstrapAuth() {
-    const savedToken = localStorage.getItem(TOKEN_KEY);
+    const savedToken = localStorage.getItem(TOKEN_KEY) || readCookie('caporal_session');
     const savedExpires = Number(localStorage.getItem(EXPIRES_KEY) || 0);
+    let cachedUser = null;
+    try {
+      const rawUser = localStorage.getItem(USER_CACHE_KEY);
+      if (rawUser) cachedUser = JSON.parse(rawUser);
+    } catch (_) {}
 
-    if (savedToken && savedExpires > Date.now()) {
+    const hasUnexpiredLocal = Boolean(savedToken && (!savedExpires || savedExpires > Date.now()));
+
+    if (hasUnexpiredLocal) {
       authToken = savedToken;
-      sessionExpiresAt = savedExpires;
+      sessionExpiresAt = savedExpires || (Date.now() + 24 * 60 * 60 * 1000);
+
       try {
         const res = await fetch('/api/auth/me', {
           headers: { 'Authorization': `Bearer ${savedToken}` },
           cache: 'no-store'
         });
+
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
@@ -455,9 +486,24 @@
             await enterAuthenticatedApp();
             return;
           }
+        } else if (res.status === 401) {
+          // Solo cerrar sesión si el servidor rechaza explícitamente el token por vencido/inválido
+          clearAuthSession();
+          showLoginScreen();
+          return;
+        } else if (cachedUser) {
+          // Si el servidor está despertando (502/503/504), NO pedir la clave de nuevo
+          currentUser = cachedUser;
+          await enterAuthenticatedApp();
+          return;
         }
       } catch (err) {
-        console.error('Error validando sesión:', err);
+        console.warn('Error temporal validando sesión (se mantiene sesión guardada):', err);
+        if (cachedUser) {
+          currentUser = cachedUser;
+          await enterAuthenticatedApp();
+          return;
+        }
       }
     }
 
@@ -483,7 +529,7 @@
     }
 
     socket = io({
-      auth: { token: authToken },
+      auth: (cb) => cb({ token: authToken }),
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000
@@ -493,9 +539,20 @@
       syncStateFromServer();
     });
 
-    socket.on('connect_error', (err) => {
-      if (err && err.message === 'AUTH_REQUIRED') {
-        handleSessionExpired('Tu sesión expiró. Por favor vuelve a ingresar.');
+    socket.on('connect_error', async (err) => {
+      if (err && err.message === 'AUTH_REQUIRED' && authToken) {
+        // Verificar por HTTP si realmente expiró antes de sacar al usuario
+        try {
+          const res = await fetch('/api/auth/me', {
+            headers: { 'Authorization': `Bearer ${authToken}` },
+            cache: 'no-store'
+          });
+          if (res.status === 401) {
+            handleSessionExpired('Tu sesión de 1 día expiró. Por favor vuelve a ingresar.');
+          }
+        } catch (_) {
+          // Error temporal de red: no cerrar la sesión del dispositivo
+        }
       }
     });
 

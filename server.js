@@ -19,6 +19,7 @@ const io = new Server(server, {
 
 const PORT = process.env.PORT || 3000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 1 día (24 horas)
+const AUTH_SECRET = process.env.AUTH_SECRET || 'caporal-fonda-del-caporal-auth-secret-2026-v1';
 
 // Directorio de datos (soporta variable DATA_DIR para discos persistentes en hosting)
 const SEED_DIR = path.join(__dirname, 'data');
@@ -142,17 +143,22 @@ function writeJSONAtomic(file, data) {
 let menu = readJSONSafe(MENU_FILE, { desayuno: [], almuerzo: [] });
 let users = readJSONSafe(USERS_FILE, [
   { id: 'u1', name: 'Camilo', role: 'admin', color: '#f59e0b', icon: '', pin: '456' },
-  { id: 'u2', name: 'Cristian (Alejito)', role: 'mesero', color: '#10b981', icon: '', pin: '456' },
+  { id: 'u2', name: 'Cristian (Jefe de meseros)', role: 'mesero', color: '#10b981', icon: '', pin: '456' },
   { id: 'u3', name: 'Ivan (Dario)', role: 'mesero', color: '#38bdf8', icon: '', pin: '456' },
   { id: 'u4', name: 'Mauricio (MegaMente)', role: 'mesero', color: '#ec4899', icon: '', pin: '456' },
   { id: 'u5', name: 'Lorena', role: 'mesero', color: '#a855f7', icon: '', pin: '456' }
 ]);
 
-// Asegurar rol admin en Camilo y clave por defecto 456 si faltaran
+// Asegurar rol admin en Camilo, clave por defecto 456 y nombre actualizado de u2
 users = users.map(u => {
   const isCamilo = u.id === 'u1' || (u.name && u.name.trim().toLowerCase().includes('camilo'));
+  let name = u.name;
+  if (u.id === 'u2' && name && name.includes('Alejito')) {
+    name = 'Cristian (Jefe de meseros)';
+  }
   return {
     ...u,
+    name,
     role: isCamilo ? 'admin' : (u.role || 'mesero'),
     pin: u.pin ? String(u.pin) : '456'
   };
@@ -274,6 +280,70 @@ function toSafeUser(u) {
   };
 }
 
+// Tokens revocados explícitamente al hacer "Cerrar Sesión"
+const revokedTokenIds = new Set();
+
+function parseCookieHeader(cookieHeader, name) {
+  if (!cookieHeader) return null;
+  const parts = String(cookieHeader).split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function signSessionToken(userId, createdAt, expiresAt) {
+  const payload = {
+    u: userId,
+    iat: createdAt,
+    exp: expiresAt,
+    jti: crypto.randomBytes(8).toString('hex')
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', AUTH_SECRET).update(b64).digest('base64url');
+  return `cap1.${b64}.${sig}`;
+}
+
+function verifySignedToken(token) {
+  if (!token || typeof token !== 'string' || !token.startsWith('cap1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, b64, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(b64).digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    if (!payload || !payload.u || !payload.exp || payload.exp <= Date.now()) {
+      return null;
+    }
+    if (payload.jti && revokedTokenIds.has(payload.jti)) {
+      return null;
+    }
+    const userObj = users.find(u => u.id === payload.u);
+    if (!userObj) return null;
+    return {
+      token,
+      jti: payload.jti || null,
+      createdAt: payload.iat || Date.now(),
+      expiresAt: payload.exp,
+      user: toSafeUser(userObj)
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 function extractToken(req) {
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ')) {
@@ -282,11 +352,22 @@ function extractToken(req) {
   if (req.headers['x-auth-token']) {
     return String(req.headers['x-auth-token']).trim();
   }
+  const cookieToken = parseCookieHeader(req.headers.cookie, 'caporal_session');
+  if (cookieToken) {
+    return cookieToken;
+  }
   return null;
 }
 
 function getValidSession(token) {
-  if (!token || !sessions[token]) return null;
+  if (!token) return null;
+
+  // 1. Verificar token firmado sin estado (sobrevive reinicios, sleep de hosting y múltiples instancias)
+  const signed = verifySignedToken(token);
+  if (signed) return signed;
+
+  // 2. Fallback por compatibilidad con sesiones previas en disco
+  if (!sessions[token]) return null;
   const session = sessions[token];
   if (!session.expiresAt || session.expiresAt <= Date.now()) {
     delete sessions[token];
@@ -562,18 +643,16 @@ app.post('/api/auth/login', (req, res) => {
 
   purgeExpiredSessions();
 
-  const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
+  const token = signSessionToken(user.id, now, expiresAt);
 
-  sessions[token] = {
-    userId: user.id,
-    userName: user.name,
-    role: isAdminUser(user) ? 'admin' : 'mesero',
-    createdAt: now,
-    expiresAt
-  };
-  writeJSONAtomic(SESSIONS_FILE, sessions);
+  // Guardar también cookie de 24 horas en el navegador del dispositivo
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  res.setHeader(
+    'Set-Cookie',
+    `caporal_session=${encodeURIComponent(token)}; Max-Age=${maxAgeSec}; Path=/; SameSite=Lax`
+  );
 
   res.json({
     success: true,
@@ -596,10 +675,17 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 // Cerrar sesión
 app.post('/api/auth/logout', (req, res) => {
   const token = extractToken(req);
-  if (token && sessions[token]) {
-    delete sessions[token];
-    writeJSONAtomic(SESSIONS_FILE, sessions);
+  if (token) {
+    const verified = verifySignedToken(token);
+    if (verified && verified.jti) {
+      revokedTokenIds.add(verified.jti);
+    }
+    if (sessions[token]) {
+      delete sessions[token];
+      writeJSONAtomic(SESSIONS_FILE, sessions);
+    }
   }
+  res.setHeader('Set-Cookie', 'caporal_session=; Max-Age=0; Path=/; SameSite=Lax');
   res.json({ success: true });
 });
 
@@ -924,7 +1010,8 @@ app.post('/api/admin/closed-bills-backup/reset', requireAuth, requireAdmin, (req
 
 io.use((socket, next) => {
   const token = (socket.handshake.auth && socket.handshake.auth.token) ||
-                (socket.handshake.headers && socket.handshake.headers['x-auth-token']);
+                (socket.handshake.headers && socket.handshake.headers['x-auth-token']) ||
+                parseCookieHeader(socket.handshake.headers && socket.handshake.headers.cookie, 'caporal_session');
   const valid = getValidSession(token);
   if (!valid) {
     return next(new Error('AUTH_REQUIRED'));
