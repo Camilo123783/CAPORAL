@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -17,55 +18,337 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, 'data');
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 1 día (24 horas)
+
+// Directorio de datos (soporta variable DATA_DIR para discos persistentes en hosting)
+const SEED_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : SEED_DIR;
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
 const TABLES_FILE = path.join(DATA_DIR, 'tables.json');
 const MENU_FILE = path.join(DATA_DIR, 'menu.json');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SALES_FILE = path.join(DATA_DIR, 'sales.json');
-const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
+const BACKUP_FILE = path.join(DATA_DIR, 'closed_bills_backup.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const OUT_OF_STOCK_FILE = path.join(DATA_DIR, 'outOfStock.json');
 const LINKED_ITEMS_FILE = path.join(DATA_DIR, 'linkedItems.json');
 const PHASE_FILE = path.join(DATA_DIR, 'phase.json');
 
+// Copiar archivos semilla si se usa un DATA_DIR externo vacío
+function ensureSeedFile(filename) {
+  const target = path.join(DATA_DIR, filename);
+  const seed = path.join(SEED_DIR, filename);
+  if (!fs.existsSync(target) && fs.existsSync(seed) && target !== seed) {
+    try {
+      fs.copyFileSync(seed, target);
+    } catch (err) {
+      console.error(`Error copiando semilla ${filename}:`, err);
+    }
+  }
+}
+
+['tables.json', 'menu.json', 'users.json', 'sales.json', 'outOfStock.json', 'linkedItems.json', 'phase.json'].forEach(ensureSeedFile);
+
 app.use(cors());
 app.use(express.json());
+
+// Evitar caché HTTP en todas las rutas de API (crítico para celulares y persistencia)
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Helpers for File IO
-function readJSON(file, fallback = []) {
-  try {
-    if (fs.existsSync(file)) {
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
+// ==========================================================================
+// Persistencia Atómica y Segura con Recuperación Automática (.bak)
+// ==========================================================================
+
+function readJSONSafe(file, fallback = []) {
+  const candidates = [file, `${file}.bak`];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf8');
+        if (raw && raw.trim().length > 0) {
+          const parsed = JSON.parse(raw);
+          if (candidate !== file) {
+            console.warn(`⚠️ Recuperado ${path.basename(file)} desde respaldo .bak`);
+            writeJSONAtomic(file, parsed);
+          }
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.error(`Error leyendo ${candidate}:`, err.message);
     }
-  } catch (err) {
-    console.error(`Error leyendo ${file}:`, err);
   }
   return fallback;
 }
 
-function writeJSON(file, data) {
+function writeJSONAtomic(file, data) {
+  const payload = JSON.stringify(data, null, 2);
+  const tmpFile = `${file}.tmp.${process.pid}.${Date.now()}`;
+  const bakFile = `${file}.bak`;
+
   try {
-    fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+    // Guardar copia de respaldo del archivo anterior válido antes de reemplazar
+    if (fs.existsSync(file)) {
+      try {
+        const existing = fs.readFileSync(file, 'utf8');
+        if (existing && existing.trim().length > 0) {
+          JSON.parse(existing); // Validar que no esté corrupto antes de respaldar
+          fs.writeFileSync(bakFile, existing, 'utf8');
+        }
+      } catch (_) {}
+    }
+
+    // Escribir y sincronizar al disco en archivo temporal
+    const fd = fs.openSync(tmpFile, 'w');
+    try {
+      fs.writeSync(fd, payload, 0, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    // Reemplazo atómico (con fallback seguro en Windows ante bloqueos momentáneos)
+    try {
+      fs.renameSync(tmpFile, file);
+    } catch (renameErr) {
+      fs.copyFileSync(tmpFile, file);
+      try { fs.unlinkSync(tmpFile); } catch (_) {}
+    }
+    return true;
   } catch (err) {
-    console.error(`Error guardando ${file}:`, err);
+    console.error(`❌ Error crítico guardando ${file}:`, err);
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch (_) {}
+    return false;
   }
 }
 
-// In-Memory State
-let tables = readJSON(TABLES_FILE, []);
-let menu = readJSON(MENU_FILE, { desayuno: [], almuerzo: [] });
-let users = readJSON(USERS_FILE, []);
-let sales = readJSON(SALES_FILE, []);
-let products = readJSON(PRODUCTS_FILE, []);
-let outOfStock = readJSON(OUT_OF_STOCK_FILE, []);
-let linkedItems = readJSON(LINKED_ITEMS_FILE, {});
+// ==========================================================================
+// Estado en Memoria Sincronizado con Disco
+// ==========================================================================
 
-// Phase System: 100% Manual (Desayuno vs Almuerzo)
-let currentPhase = readJSON(PHASE_FILE, { currentPhase: 'almuerzo' }).currentPhase || 'almuerzo';
+let menu = readJSONSafe(MENU_FILE, { desayuno: [], almuerzo: [] });
+let users = readJSONSafe(USERS_FILE, [
+  { id: 'u1', name: 'Camilo', role: 'admin', color: '#f59e0b', icon: '', pin: '456' },
+  { id: 'u2', name: 'Cristian (Alejito)', role: 'mesero', color: '#10b981', icon: '', pin: '456' },
+  { id: 'u3', name: 'Ivan (Dario)', role: 'mesero', color: '#38bdf8', icon: '', pin: '456' },
+  { id: 'u4', name: 'Mauricio (MegaMente)', role: 'mesero', color: '#ec4899', icon: '', pin: '456' },
+  { id: 'u5', name: 'Lorena', role: 'mesero', color: '#a855f7', icon: '', pin: '456' }
+]);
+
+// Asegurar rol admin en Camilo y clave por defecto 456 si faltaran
+users = users.map(u => {
+  const isCamilo = u.id === 'u1' || (u.name && u.name.trim().toLowerCase().includes('camilo'));
+  return {
+    ...u,
+    role: isCamilo ? 'admin' : (u.role || 'mesero'),
+    pin: u.pin ? String(u.pin) : '456'
+  };
+});
+
+let linkedItems = readJSONSafe(LINKED_ITEMS_FILE, {});
+let outOfStock = readJSONSafe(OUT_OF_STOCK_FILE, []);
+let sales = readJSONSafe(SALES_FILE, []);
+let currentPhase = readJSONSafe(PHASE_FILE, { currentPhase: 'almuerzo' }).currentPhase || 'almuerzo';
+
+// Respaldo oculto de cuentas cerradas del día (SOLO CAMILO)
+let closedBillsBackup = readJSONSafe(BACKUP_FILE, {
+  bills: [],
+  lastResetAt: null,
+  lastResetBy: null
+});
+if (Array.isArray(closedBillsBackup)) {
+  closedBillsBackup = { bills: closedBillsBackup, lastResetAt: null, lastResetBy: null };
+}
+if (!Array.isArray(closedBillsBackup.bills)) {
+  closedBillsBackup.bills = [];
+}
+if (!fs.existsSync(BACKUP_FILE)) {
+  writeJSONAtomic(BACKUP_FILE, closedBillsBackup);
+}
+
+// Normalizar mesas cargadas desde disco y asegurar integridad de pedidos existentes
+function normalizeTables(rawTables) {
+  let list = Array.isArray(rawTables) ? rawTables : [];
+  if (list.length === 0) {
+    const seedTables = readJSONSafe(path.join(SEED_DIR, 'tables.json'), []);
+    list = Array.isArray(seedTables) ? seedTables : [];
+  }
+  return list.map(t => {
+    const rawOrder = Array.isArray(t.order) ? t.order : [];
+    const normalizedOrder = rawOrder
+      .filter(it => it && Number(it.qty) > 0)
+      .map((it, idx) => {
+        const addedBy = it.addedBy || t.mesero || 'Mesero';
+        const matchedUser = users.find(u => u.id === it.addedById || u.name === addedBy);
+        const addedById = it.addedById || (matchedUser ? matchedUser.id : 'legacy');
+        const lineId = it.lineId || `${it.id || 'item-' + idx}__${addedById}`;
+        return {
+          ...it,
+          lineId,
+          price: Number(it.price) || 0,
+          qty: Number(it.qty) || 1,
+          addedBy,
+          addedById,
+          addedByColor: it.addedByColor || (matchedUser ? matchedUser.color : '#f59e0b')
+        };
+      });
+
+    const hasItems = normalizedOrder.length > 0;
+    const ownerName = hasItems ? (t.mesero || normalizedOrder[0].addedBy || 'Mesero') : null;
+    const ownerUser = ownerName ? users.find(u => u.id === t.meseroId || u.name === ownerName) : null;
+
+    return {
+      ...t,
+      status: hasItems ? 'busy' : 'free',
+      order: normalizedOrder,
+      mesero: ownerName,
+      meseroId: hasItems ? (t.meseroId || (ownerUser ? ownerUser.id : null)) : null,
+      meseroColor: hasItems ? (t.meseroColor || (ownerUser ? ownerUser.color : '#f59e0b')) : null,
+      openedAt: hasItems ? (t.openedAt || new Date().toISOString()) : null,
+      notes: hasItems ? (t.notes || '') : '',
+      tipPercent: hasItems ? (Number(t.tipPercent) || 0) : 0
+    };
+  });
+}
+
+let tables = normalizeTables(readJSONSafe(TABLES_FILE, []));
+writeJSONAtomic(TABLES_FILE, tables);
+
+// Sesiones activas (duración 24 horas) persistidas en disco
+let sessions = readJSONSafe(SESSIONS_FILE, {});
+if (!sessions || typeof sessions !== 'object' || Array.isArray(sessions)) {
+  sessions = {};
+}
+
+function purgeExpiredSessions() {
+  const now = Date.now();
+  let changed = false;
+  for (const token of Object.keys(sessions)) {
+    if (!sessions[token] || !sessions[token].expiresAt || sessions[token].expiresAt <= now) {
+      delete sessions[token];
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeJSONAtomic(SESSIONS_FILE, sessions);
+  }
+}
+purgeExpiredSessions();
+setInterval(purgeExpiredSessions, 15 * 60 * 1000);
+
+// ==========================================================================
+// Helpers de Autenticación, Permisos y Cálculos
+// ==========================================================================
+
+function isAdminUser(user) {
+  if (!user) return false;
+  return (
+    user.role === 'admin' ||
+    user.id === 'u1' ||
+    (user.name && user.name.trim().toLowerCase().includes('camilo'))
+  );
+}
+
+function toSafeUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    name: u.name,
+    role: isAdminUser(u) ? 'admin' : 'mesero',
+    color: u.color || '#f59e0b',
+    icon: u.icon || '',
+    isAdmin: isAdminUser(u)
+  };
+}
+
+function extractToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  if (req.headers['x-auth-token']) {
+    return String(req.headers['x-auth-token']).trim();
+  }
+  return null;
+}
+
+function getValidSession(token) {
+  if (!token || !sessions[token]) return null;
+  const session = sessions[token];
+  if (!session.expiresAt || session.expiresAt <= Date.now()) {
+    delete sessions[token];
+    writeJSONAtomic(SESSIONS_FILE, sessions);
+    return null;
+  }
+  const userObj = users.find(u => u.id === session.userId);
+  if (!userObj) return null;
+  return {
+    token,
+    expiresAt: session.expiresAt,
+    createdAt: session.createdAt,
+    user: toSafeUser(userObj)
+  };
+}
+
+function requireAuth(req, res, next) {
+  const token = extractToken(req);
+  const valid = getValidSession(token);
+  if (!valid) {
+    return res.status(401).json({
+      error: 'Sesión requerida o expirada. Inicia sesión nuevamente.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
+  req.authSession = valid;
+  req.authUser = valid.user;
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.authUser || !isAdminUser(req.authUser)) {
+    return res.status(403).json({
+      error: 'Acceso denegado. Solo el administrador Camilo puede realizar esta acción.',
+      code: 'ADMIN_ONLY'
+    });
+  }
+  next();
+}
 
 function getTableTotal(order) {
-  const total = order.reduce((sum, item) => sum + (item.price * item.qty), 0);
+  const total = (order || []).reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
   return { subtotal: total, total };
+}
+
+function getTableWithTotals(table) {
+  return {
+    ...table,
+    ...getTableTotal(table.order)
+  };
+}
+
+function getAllTablesWithTotals() {
+  return tables.map(getTableWithTotals);
+}
+
+function emitToAdmins(eventName, payload) {
+  for (const [, s] of io.sockets.sockets) {
+    if (s.authUser && isAdminUser(s.authUser)) {
+      s.emit(eventName, payload);
+    }
+  }
 }
 
 function getNetworkIp() {
@@ -90,33 +373,265 @@ function getNetworkIp() {
 }
 
 // ==========================================================================
-// REST APIs
+// Lógica Central de Pedidos (Persistencia + Mesero a Cargo + Colaboración)
 // ==========================================================================
 
-// Global state for initial load
-app.get('/api/state', (req, res) => {
-  const tablesWithTotals = tables.map(t => ({
-    ...t,
-    ...getTableTotal(t.order, t.tipPercent)
-  }));
+function addItemToTable(table, payload, authUser) {
+  const { id, name, price, qty = 1, notes = '' } = payload;
+  const itemId = id || ('item-' + Date.now());
+  const addQty = Math.max(1, Number(qty) || 1);
+  const now = new Date().toISOString();
 
+  if (outOfStock.includes(itemId)) {
+    return { error: `El producto "${name}" está agotado y no se puede pedir.`, status: 400 };
+  }
+
+  const waiterName = authUser.name;
+  const waiterId = authUser.id;
+  const waiterColor = authUser.color || '#f59e0b';
+  const lineId = `${itemId}__${waiterId}`;
+
+  // Mantener separado el plato si lo agregó un mesero diferente al que ya pidió el mismo plato
+  const existing = table.order.find(it =>
+    it.lineId === lineId ||
+    (it.id === itemId && (it.addedById ? it.addedById === waiterId : it.addedBy === waiterName))
+  );
+
+  if (existing) {
+    existing.qty += addQty;
+    if (notes) existing.notes = notes;
+    existing.updatedBy = waiterName;
+    existing.updatedAt = now;
+  } else {
+    table.order.push({
+      lineId,
+      id: itemId,
+      name,
+      price: Number(price),
+      qty: addQty,
+      notes: notes || '',
+      addedBy: waiterName,
+      addedById: waiterId,
+      addedByColor: waiterColor,
+      addedAt: now
+    });
+  }
+
+  // REGLA DE COLABORACIÓN:
+  // Si la mesa estaba libre (sin mesero asignado), el que abre queda a cargo.
+  // Si YA tiene un mesero a cargo (Mesero 1) y otro mesero (Mesero 2) ayuda agregando un plato,
+  // la mesa SE MANTIENE a cargo del Mesero 1 y el plato queda marcado como agregado por Mesero 2.
+  const hadOwner = Boolean(table.mesero && table.status === 'busy');
+  table.status = 'busy';
+  if (!table.openedAt) {
+    table.openedAt = now;
+  }
+  if (!hadOwner || !table.mesero) {
+    table.mesero = waiterName;
+    table.meseroId = waiterId;
+    table.meseroColor = waiterColor;
+  }
+  table.updatedAt = now;
+
+  const saved = writeJSONAtomic(TABLES_FILE, tables);
+  if (!saved) {
+    return { error: 'No se pudo guardar el pedido en el servidor.', status: 500 };
+  }
+
+  const updatedTable = getTableWithTotals(table);
+  io.emit('table-updated', updatedTable);
+  return { success: true, table: updatedTable };
+}
+
+function updateTableItemQty(table, { lineId, itemId, delta }, authUser) {
+  const numDelta = Number(delta);
+  if (!numDelta || isNaN(numDelta)) {
+    return { error: 'Delta de cantidad inválido', status: 400 };
+  }
+
+  let itemIndex = -1;
+  if (lineId) {
+    itemIndex = table.order.findIndex(it => it.lineId === lineId);
+  }
+  if (itemIndex === -1 && itemId) {
+    itemIndex = table.order.findIndex(it => it.id === itemId);
+  }
+  if (itemIndex === -1) {
+    return { error: 'Ítem no encontrado en la mesa', status: 404 };
+  }
+
+  const now = new Date().toISOString();
+  table.order[itemIndex].qty += numDelta;
+  table.order[itemIndex].updatedBy = authUser.name;
+  table.order[itemIndex].updatedAt = now;
+
+  if (table.order[itemIndex].qty <= 0) {
+    table.order.splice(itemIndex, 1);
+  }
+
+  if (table.order.length === 0) {
+    table.status = 'free';
+    table.openedAt = null;
+    table.mesero = null;
+    table.meseroId = null;
+    table.meseroColor = null;
+    table.notes = '';
+    table.tipPercent = 0;
+  }
+  table.updatedAt = now;
+
+  const saved = writeJSONAtomic(TABLES_FILE, tables);
+  if (!saved) {
+    return { error: 'Error guardando la actualización en disco.', status: 500 };
+  }
+
+  const updatedTable = getTableWithTotals(table);
+  io.emit('table-updated', updatedTable);
+  return { success: true, table: updatedTable };
+}
+
+function resetActiveDay(authUser) {
+  tables.forEach(t => {
+    t.status = 'free';
+    t.order = [];
+    t.mesero = null;
+    t.meseroId = null;
+    t.meseroColor = null;
+    t.openedAt = null;
+    t.notes = '';
+    t.tipPercent = 0;
+    t.updatedAt = new Date().toISOString();
+  });
+  writeJSONAtomic(TABLES_FILE, tables);
+
+  // Reiniciar caja visible del día (NO toca closedBillsBackup — el respaldo oculto queda intacto)
+  sales = [];
+  writeJSONAtomic(SALES_FILE, sales);
+
+  // Restablecer productos agotados
+  outOfStock = [];
+  writeJSONAtomic(OUT_OF_STOCK_FILE, outOfStock);
+
+  const tablesWithTotals = getAllTablesWithTotals();
+
+  io.emit('all-tables-reset', {
+    tables: tablesWithTotals,
+    sales: [],
+    outOfStock: [],
+    resetBy: authUser.name
+  });
+
+  io.emit('out-of-stock-changed', {
+    outOfStock: [],
+    itemName: 'Todos los productos',
+    isOut: false,
+    isReset: true
+  });
+
+  return tablesWithTotals;
+}
+
+// ==========================================================================
+// RUTAS DE AUTENTICACIÓN (Públicas)
+// ==========================================================================
+
+// Lista pública de usuarios (sin PIN) para la pantalla de inicio de sesión
+app.get('/api/auth/users', (req, res) => {
   res.json({
     appName: 'LA FONDA DEL CAPORAL',
-    tables: tablesWithTotals,
-    menu,
-    users,
-    currentPhase,
-    outOfStock,
-    activeTime: new Date().toLocaleTimeString('es-CO')
+    users: users.map(toSafeUser)
   });
 });
 
-// Out of stock endpoints
-app.get('/api/out-of-stock', (req, res) => {
+// Inicio de sesión con usuario + clave (duración 1 día / 24h)
+app.post('/api/auth/login', (req, res) => {
+  const { userId, pin } = req.body || {};
+  if (!userId || pin === undefined || pin === null || String(pin).trim() === '') {
+    return res.status(400).json({ error: 'Selecciona un usuario e ingresa la clave.' });
+  }
+
+  const user = users.find(u => u.id === userId);
+  if (!user) {
+    return res.status(404).json({ error: 'Usuario no encontrado.' });
+  }
+
+  const expectedPin = String(user.pin || '456').trim();
+  if (String(pin).trim() !== expectedPin) {
+    return res.status(401).json({ error: 'Clave incorrecta. Intenta de nuevo.' });
+  }
+
+  purgeExpiredSessions();
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+
+  sessions[token] = {
+    userId: user.id,
+    userName: user.name,
+    role: isAdminUser(user) ? 'admin' : 'mesero',
+    createdAt: now,
+    expiresAt
+  };
+  writeJSONAtomic(SESSIONS_FILE, sessions);
+
+  res.json({
+    success: true,
+    token,
+    expiresAt,
+    ttlMs: SESSION_TTL_MS,
+    user: toSafeUser(user)
+  });
+});
+
+// Verificar sesión activa
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({
+    authenticated: true,
+    user: req.authUser,
+    expiresAt: req.authSession.expiresAt
+  });
+});
+
+// Cerrar sesión
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractToken(req);
+  if (token && sessions[token]) {
+    delete sessions[token];
+    writeJSONAtomic(SESSIONS_FILE, sessions);
+  }
+  res.json({ success: true });
+});
+
+// ==========================================================================
+// REST APIs PROTEGIDAS (Requieren Sesión Válida)
+// ==========================================================================
+
+app.get('/api/state', requireAuth, (req, res) => {
+  const payload = {
+    appName: 'LA FONDA DEL CAPORAL',
+    tables: getAllTablesWithTotals(),
+    menu,
+    users: users.map(toSafeUser),
+    currentUser: req.authUser,
+    sessionExpiresAt: req.authSession.expiresAt,
+    currentPhase,
+    outOfStock,
+    activeTime: new Date().toLocaleTimeString('es-CO')
+  };
+
+  if (isAdminUser(req.authUser)) {
+    payload.backupCount = closedBillsBackup.bills.length;
+  }
+
+  res.json(payload);
+});
+
+app.get('/api/out-of-stock', requireAuth, (req, res) => {
   res.json(outOfStock);
 });
 
-app.post('/api/out-of-stock/toggle', (req, res) => {
+app.post('/api/out-of-stock/toggle', requireAuth, (req, res) => {
   const { itemId, itemName } = req.body;
   if (!itemId) return res.status(400).json({ error: 'itemId requerido' });
 
@@ -133,20 +648,18 @@ app.post('/api/out-of-stock/toggle', (req, res) => {
   }
 
   if (idx !== -1) {
-    // Unmark all linked
     itemsToUpdate.forEach(id => {
       const p = outOfStock.indexOf(id);
       if (p !== -1) outOfStock.splice(p, 1);
     });
     isOut = false;
   } else {
-    // Mark all linked as out
     itemsToUpdate.forEach(id => {
       if (!outOfStock.includes(id)) outOfStock.push(id);
     });
     isOut = true;
   }
-  writeJSON(OUT_OF_STOCK_FILE, outOfStock);
+  writeJSONAtomic(OUT_OF_STOCK_FILE, outOfStock);
 
   io.emit('out-of-stock-changed', {
     outOfStock,
@@ -159,7 +672,7 @@ app.post('/api/out-of-stock/toggle', (req, res) => {
   res.json({ success: true, outOfStock, isOut, itemsToUpdate });
 });
 
-app.get('/api/info', async (req, res) => {
+app.get('/api/info', requireAuth, async (req, res) => {
   const ip = getNetworkIp();
   const networkUrl = `http://${ip}:${PORT}`;
   let qrDataUrl = '';
@@ -180,334 +693,321 @@ app.get('/api/info', async (req, res) => {
   });
 });
 
-// Phase switch API (100% Manual: 1-Click Toggle: Desayuno <-> Almuerzo)
-app.post('/api/phase', (req, res) => {
+// Phase switch API (100% Manual: Desayuno <-> Almuerzo)
+app.post('/api/phase', requireAuth, (req, res) => {
   const { phase } = req.body;
   if (phase === 'desayuno' || phase === 'almuerzo') {
     currentPhase = phase;
   } else {
     currentPhase = (currentPhase === 'desayuno') ? 'almuerzo' : 'desayuno';
   }
-  writeJSON(PHASE_FILE, { currentPhase });
+  writeJSONAtomic(PHASE_FILE, { currentPhase });
   io.emit('phase-changed', { currentPhase });
   res.json({ success: true, currentPhase });
 });
 
-app.post('/api/phase/toggle', (req, res) => {
+app.post('/api/phase/toggle', requireAuth, (req, res) => {
   currentPhase = (currentPhase === 'desayuno') ? 'almuerzo' : 'desayuno';
-  writeJSON(PHASE_FILE, { currentPhase });
+  writeJSONAtomic(PHASE_FILE, { currentPhase });
   io.emit('phase-changed', { currentPhase });
   res.json({ success: true, currentPhase });
 });
 
-// Add / Update item in Table
-app.post('/api/tables/:id/item', (req, res) => {
+// Agregar / Actualizar ítem en Mesa
+app.post('/api/tables/:id/item', requireAuth, (req, res) => {
   const tableId = parseInt(req.params.id, 10);
   const table = tables.find(t => t.id === tableId);
   if (!table) return res.status(404).json({ error: 'Mesa no encontrada' });
 
-  const { id, name, price, qty = 1, notes = '', userName = 'Mesero' } = req.body;
+  const { name, price } = req.body || {};
   if (!name || price === undefined) {
     return res.status(400).json({ error: 'Nombre y precio son requeridos' });
   }
 
-  // Find existing item in order
-  const existing = table.order.find(it => it.id === id);
-  if (existing) {
-    existing.qty += qty;
-    if (notes) existing.notes = notes;
-    existing.updatedBy = userName;
-    existing.updatedAt = new Date().toISOString();
-  } else {
-    table.order.push({
-      id: id || 'item-' + Date.now(),
-      name,
-      price: Number(price),
-      qty: Math.max(1, qty),
-      notes,
-      addedBy: userName,
-      addedAt: new Date().toISOString()
-    });
+  const result = addItemToTable(table, req.body, req.authUser);
+  if (result.error) {
+    return res.status(result.status || 400).json({ error: result.error });
   }
 
-  table.status = 'busy';
-  if (!table.openedAt) {
-    table.openedAt = new Date().toISOString();
-  }
-  table.mesero = userName;
-
-  writeJSON(TABLES_FILE, tables);
-
-  const totals = getTableTotal(table.order, table.tipPercent);
-  const updatedTable = { ...table, ...totals };
-
-  io.emit('table-updated', updatedTable);
-  res.json({ success: true, table: updatedTable });
+  res.json(result);
 });
 
-// Update item quantity in Table (+1 / -1 / delete)
-app.post('/api/tables/:id/item-qty', (req, res) => {
+// Actualizar cantidad de ítem en Mesa (+1 / -1 / eliminar)
+app.post('/api/tables/:id/item-qty', requireAuth, (req, res) => {
   const tableId = parseInt(req.params.id, 10);
   const table = tables.find(t => t.id === tableId);
   if (!table) return res.status(404).json({ error: 'Mesa no encontrada' });
 
-  const { itemId, delta } = req.body;
-  const itemIndex = table.order.findIndex(it => it.id === itemId);
-  if (itemIndex === -1) return res.status(404).json({ error: 'Ítem no encontrado en la mesa' });
-
-  table.order[itemIndex].qty += delta;
-  if (table.order[itemIndex].qty <= 0) {
-    table.order.splice(itemIndex, 1);
+  const result = updateTableItemQty(table, req.body || {}, req.authUser);
+  if (result.error) {
+    return res.status(result.status || 400).json({ error: result.error });
   }
 
-  // If table has no items left, it can be marked free
-  if (table.order.length === 0) {
-    table.status = 'free';
-    table.openedAt = null;
-    table.mesero = null;
-    table.notes = '';
-  }
-
-  writeJSON(TABLES_FILE, tables);
-
-  const totals = getTableTotal(table.order, table.tipPercent);
-  const updatedTable = { ...table, ...totals };
-
-  io.emit('table-updated', updatedTable);
-  res.json({ success: true, table: updatedTable });
+  res.json(result);
 });
 
-// Update Tip or Notes for Table
-app.put('/api/tables/:id/settings', (req, res) => {
+// Actualizar notas / configuración de Mesa
+app.put('/api/tables/:id/settings', requireAuth, (req, res) => {
   const tableId = parseInt(req.params.id, 10);
   const table = tables.find(t => t.id === tableId);
   if (!table) return res.status(404).json({ error: 'Mesa no encontrada' });
 
-  const { tipPercent, notes, mesero } = req.body;
+  const { tipPercent, notes } = req.body || {};
   if (tipPercent !== undefined) table.tipPercent = Number(tipPercent);
   if (notes !== undefined) table.notes = notes;
-  if (mesero !== undefined) table.mesero = mesero;
+  table.updatedAt = new Date().toISOString();
 
-  writeJSON(TABLES_FILE, tables);
+  writeJSONAtomic(TABLES_FILE, tables);
 
-  const totals = getTableTotal(table.order, table.tipPercent);
-  const updatedTable = { ...table, ...totals };
-
+  const updatedTable = getTableWithTotals(table);
   io.emit('table-updated', updatedTable);
   res.json({ success: true, table: updatedTable });
 });
 
-// Close Bill & Free Table
-app.post('/api/tables/:id/close-bill', (req, res) => {
+// Cerrar Cuenta, Guardar en Ventas + Respaldo Oculto y Liberar Mesa
+app.post('/api/tables/:id/close-bill', requireAuth, (req, res) => {
   const tableId = parseInt(req.params.id, 10);
   const table = tables.find(t => t.id === tableId);
   if (!table) return res.status(404).json({ error: 'Mesa no encontrada' });
 
-  const { paymentMethod = 'Efectivo', closedBy = 'Caja' } = req.body;
-  const total = table.order.reduce((sum, item) => sum + (item.price * item.qty), 0);
+  if (!table.order || table.order.length === 0) {
+    return res.status(400).json({ error: 'Esta mesa no tiene productos para cobrar.' });
+  }
+
+  const { paymentMethod = 'Efectivo' } = req.body || {};
+  const total = table.order.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
+  const ownerName = table.mesero || req.authUser.name;
+  const helpers = Array.from(new Set(
+    table.order
+      .map(it => it.addedBy)
+      .filter(name => name && name !== ownerName)
+  ));
 
   const saleRecord = {
-    id: 'sale-' + Date.now(),
+    id: 'sale-' + Date.now() + '-' + crypto.randomBytes(2).toString('hex'),
     tableId: table.id,
     tableName: table.name,
     salon: table.salon,
     order: JSON.parse(JSON.stringify(table.order)),
     total,
     paymentMethod,
-    mesero: table.mesero || closedBy,
-    closedBy,
+    mesero: ownerName,
+    meseroId: table.meseroId || req.authUser.id,
+    helpers,
+    closedBy: req.authUser.name,
+    closedById: req.authUser.id,
     openedAt: table.openedAt,
     closedAt: new Date().toISOString()
   };
 
+  // 1. Guardar en ventas visibles del día
   sales.unshift(saleRecord);
-  writeJSON(SALES_FILE, sales);
+  writeJSONAtomic(SALES_FILE, sales);
 
-  // Free table
+  // 2. Guardar copia protegida en el PANEL OCULTO DE RESPALDO (solo reiniciable por Camilo)
+  closedBillsBackup.bills.unshift(JSON.parse(JSON.stringify(saleRecord)));
+  writeJSONAtomic(BACKUP_FILE, closedBillsBackup);
+
+  // 3. Liberar mesa solo después de persistir las ventas y el respaldo
   table.status = 'free';
   table.order = [];
   table.mesero = null;
+  table.meseroId = null;
+  table.meseroColor = null;
   table.openedAt = null;
   table.notes = '';
   table.tipPercent = 0;
+  table.updatedAt = new Date().toISOString();
 
-  writeJSON(TABLES_FILE, tables);
+  writeJSONAtomic(TABLES_FILE, tables);
 
   const updatedTable = { ...table, subtotal: 0, tip: 0, total: 0 };
   io.emit('table-updated', updatedTable);
   io.emit('bill-closed', { sale: saleRecord, table: updatedTable });
+  emitToAdmins('backup-updated', {
+    backupCount: closedBillsBackup.bills.length,
+    latestSale: saleRecord
+  });
 
   res.json({ success: true, sale: saleRecord, table: updatedTable });
 });
 
-// Sales History & Stats
-app.get('/api/sales', (req, res) => {
+// Historial de Ventas del Día
+app.get('/api/sales', requireAuth, (req, res) => {
   res.json(sales);
 });
 
-// Reset all tables and daily sales (Only available for authorized user, e.g. Camilo)
-app.post('/api/tables/reset-all', (req, res) => {
-  const { userName } = req.body;
-  tables.forEach(t => {
-    t.status = 'free';
-    t.order = [];
-    t.mesero = null;
-    t.openedAt = null;
-    t.notes = '';
-    t.tipPercent = 0;
-  });
-  writeJSON(TABLES_FILE, tables);
-
-  // Reiniciar también las cuentas y caja del día
-  sales = [];
-  writeJSON(SALES_FILE, sales);
-
-  // Reiniciar también los productos agotados (volverlos todos disponibles)
-  outOfStock = [];
-  writeJSON(OUT_OF_STOCK_FILE, outOfStock);
-
-  const tablesWithTotals = tables.map(t => ({
-    ...t,
-    ...getTableTotal(t.order, t.tipPercent)
-  }));
-
-  io.emit('all-tables-reset', {
+// Reiniciar Mesas, Ventas Visibles y Agotados (Solo Admin CAMILO - NO borra el respaldo oculto)
+app.post('/api/tables/reset-all', requireAuth, requireAdmin, (req, res) => {
+  const tablesWithTotals = resetActiveDay(req.authUser);
+  res.json({
+    success: true,
     tables: tablesWithTotals,
     sales: [],
     outOfStock: [],
-    resetBy: userName || 'Camilo'
+    backupPreserved: true,
+    backupCount: closedBillsBackup.bills.length
   });
-
-  io.emit('out-of-stock-changed', {
-    outOfStock: [],
-    itemName: 'Todos los productos',
-    isOut: false,
-    isReset: true
-  });
-
-  res.json({ success: true, tables: tablesWithTotals, sales: [], outOfStock: [] });
 });
 
-// Sockets
-io.on('connection', (socket) => {
-  // Send state on connect
-  const tablesWithTotals = tables.map(t => ({
-    ...t,
-    ...getTableTotal(t.order, t.tipPercent)
-  }));
+// ==========================================================================
+// PANEL OCULTO DE RESPALDO DE CUENTAS CERRADAS (EXCLUSIVO ADMIN CAMILO)
+// ==========================================================================
 
-  socket.emit('init-state', {
-    tables: tablesWithTotals,
-    menu,
-    users,
-    currentPhase,
-    outOfStock
+app.get('/api/admin/closed-bills-backup', requireAuth, requireAdmin, (req, res) => {
+  const bills = closedBillsBackup.bills || [];
+  const totalAmount = bills.reduce((sum, b) => sum + (Number(b.total) || 0), 0);
+
+  const byPayment = {};
+  const byWaiter = {};
+
+  bills.forEach(b => {
+    const pm = b.paymentMethod || 'Efectivo';
+    byPayment[pm] = (byPayment[pm] || 0) + (Number(b.total) || 0);
+
+    const w = b.mesero || 'Sin asignar';
+    if (!byWaiter[w]) {
+      byWaiter[w] = { count: 0, total: 0 };
+    }
+    byWaiter[w].count += 1;
+    byWaiter[w].total += (Number(b.total) || 0);
   });
 
+  res.json({
+    success: true,
+    bills,
+    count: bills.length,
+    totalAmount,
+    byPayment,
+    byWaiter,
+    lastResetAt: closedBillsBackup.lastResetAt,
+    lastResetBy: closedBillsBackup.lastResetBy
+  });
+});
+
+app.post('/api/admin/closed-bills-backup/reset', requireAuth, requireAdmin, (req, res) => {
+  const { pin } = req.body || {};
+  const adminRecord = users.find(u => u.id === req.authUser.id);
+  const expectedPin = String((adminRecord && adminRecord.pin) || '456').trim();
+
+  if (!pin || String(pin).trim() !== expectedPin) {
+    return res.status(401).json({
+      error: 'Clave incorrecta. Debes ingresar tu clave de administrador (Camilo) para reiniciar el respaldo.'
+    });
+  }
+
+  const previousCount = closedBillsBackup.bills.length;
+  closedBillsBackup = {
+    bills: [],
+    lastResetAt: new Date().toISOString(),
+    lastResetBy: req.authUser.name
+  };
+  writeJSONAtomic(BACKUP_FILE, closedBillsBackup);
+
+  emitToAdmins('backup-updated', {
+    backupCount: 0,
+    resetBy: req.authUser.name,
+    wasReset: true
+  });
+
+  res.json({
+    success: true,
+    clearedCount: previousCount,
+    lastResetAt: closedBillsBackup.lastResetAt,
+    lastResetBy: closedBillsBackup.lastResetBy
+  });
+});
+
+// ==========================================================================
+// Socket.IO Autenticado en Tiempo Real
+// ==========================================================================
+
+io.use((socket, next) => {
+  const token = (socket.handshake.auth && socket.handshake.auth.token) ||
+                (socket.handshake.headers && socket.handshake.headers['x-auth-token']);
+  const valid = getValidSession(token);
+  if (!valid) {
+    return next(new Error('AUTH_REQUIRED'));
+  }
+  socket.authToken = token;
+  socket.authUser = valid.user;
+  socket.sessionExpiresAt = valid.expiresAt;
+  next();
+});
+
+function verifySocketActive(socket) {
+  const valid = getValidSession(socket.authToken);
+  if (!valid) {
+    socket.emit('auth-expired', { message: 'Tu sesión de 24 horas ha expirado. Inicia sesión nuevamente.' });
+    socket.disconnect(true);
+    return null;
+  }
+  socket.authUser = valid.user;
+  return valid.user;
+}
+
+io.on('connection', (socket) => {
+  const authUser = verifySocketActive(socket);
+  if (!authUser) return;
+
+  const initPayload = {
+    tables: getAllTablesWithTotals(),
+    menu,
+    users: users.map(toSafeUser),
+    currentUser: authUser,
+    sessionExpiresAt: socket.sessionExpiresAt,
+    currentPhase,
+    outOfStock
+  };
+  if (isAdminUser(authUser)) {
+    initPayload.backupCount = closedBillsBackup.bills.length;
+  }
+
+  socket.emit('init-state', initPayload);
+
   socket.on('switch-phase', (data) => {
+    if (!verifySocketActive(socket)) return;
     if (data && (data.phase === 'desayuno' || data.phase === 'almuerzo')) {
       currentPhase = data.phase;
     } else {
       currentPhase = (currentPhase === 'desayuno') ? 'almuerzo' : 'desayuno';
     }
-    writeJSON(PHASE_FILE, { currentPhase });
+    writeJSONAtomic(PHASE_FILE, { currentPhase });
     io.emit('phase-changed', { currentPhase });
   });
 
   socket.on('table-add-item', (data) => {
-    const table = tables.find(t => t.id === data.tableId);
+    const user = verifySocketActive(socket);
+    if (!user || !data || !data.item) return;
+    const table = tables.find(t => t.id === Number(data.tableId));
     if (!table) return;
 
-    const existing = table.order.find(it => it.id === data.item.id);
-    if (existing) {
-      existing.qty += (data.qty || 1);
-      existing.updatedBy = data.userName;
-      existing.updatedAt = new Date().toISOString();
-    } else {
-      table.order.push({
-        id: data.item.id,
-        name: data.item.name,
-        price: data.item.price,
-        qty: data.qty || 1,
-        notes: data.notes || '',
-        addedBy: data.userName,
-        addedAt: new Date().toISOString()
-      });
-    }
-
-    table.status = 'busy';
-    if (!table.openedAt) table.openedAt = new Date().toISOString();
-    table.mesero = data.userName;
-
-    writeJSON(TABLES_FILE, tables);
-
-    const totals = getTableTotal(table.order, table.tipPercent);
-    const updatedTable = { ...table, ...totals };
-    io.emit('table-updated', updatedTable);
+    addItemToTable(table, {
+      id: data.item.id,
+      name: data.item.name,
+      price: data.item.price,
+      qty: data.qty || 1,
+      notes: data.notes || ''
+    }, user);
   });
 
   socket.on('table-qty-change', (data) => {
-    const table = tables.find(t => t.id === data.tableId);
+    const user = verifySocketActive(socket);
+    if (!user || !data) return;
+    const table = tables.find(t => t.id === Number(data.tableId));
     if (!table) return;
 
-    const idx = table.order.findIndex(it => it.id === data.itemId);
-    if (idx !== -1) {
-      table.order[idx].qty += data.delta;
-      if (table.order[idx].qty <= 0) {
-        table.order.splice(idx, 1);
-      }
-    }
-
-    if (table.order.length === 0) {
-      table.status = 'free';
-      table.openedAt = null;
-      table.mesero = null;
-    }
-
-    writeJSON(TABLES_FILE, tables);
-
-    const totals = getTableTotal(table.order, table.tipPercent);
-    const updatedTable = { ...table, ...totals };
-    io.emit('table-updated', updatedTable);
+    updateTableItemQty(table, {
+      lineId: data.lineId,
+      itemId: data.itemId,
+      delta: data.delta
+    }, user);
   });
 
-  socket.on('reset-all-tables', (data) => {
-    tables.forEach(t => {
-      t.status = 'free';
-      t.order = [];
-      t.mesero = null;
-      t.openedAt = null;
-      t.notes = '';
-      t.tipPercent = 0;
-    });
-    writeJSON(TABLES_FILE, tables);
-
-    // Reiniciar también las cuentas y caja del día
-    sales = [];
-    writeJSON(SALES_FILE, sales);
-
-    // Reiniciar también los productos agotados (volverlos todos disponibles)
-    outOfStock = [];
-    writeJSON(OUT_OF_STOCK_FILE, outOfStock);
-
-    const tablesWithTotals = tables.map(t => ({
-      ...t,
-      ...getTableTotal(t.order, t.tipPercent)
-    }));
-
-    io.emit('all-tables-reset', {
-      tables: tablesWithTotals,
-      sales: [],
-      outOfStock: [],
-      resetBy: (data && data.userName) || 'Camilo'
-    });
-
-    io.emit('out-of-stock-changed', {
-      outOfStock: [],
-      itemName: 'Todos los productos',
-      isOut: false,
-      isReset: true
-    });
+  socket.on('reset-all-tables', () => {
+    const user = verifySocketActive(socket);
+    if (!user || !isAdminUser(user)) return;
+    resetActiveDay(user);
   });
 });
 
@@ -522,7 +1022,9 @@ server.listen(PORT, async () => {
   console.log('======================================================');
   console.log(`💻 Computadora: ${localUrl}`);
   console.log(`📱 Celular:     ${networkUrl}`);
+  console.log(`💾 Datos en:    ${DATA_DIR}`);
   console.log(`⏰ Fase actual: ${currentPhase.toUpperCase()} (Manual)`);
+  console.log(`🔐 Acceso:      Inicio de sesión obligatorio (24 horas)`);
   console.log('------------------------------------------------------');
   try {
     const qr = await QRCode.toString(networkUrl, { type: 'terminal', small: true });

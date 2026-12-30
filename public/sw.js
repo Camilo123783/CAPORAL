@@ -1,4 +1,4 @@
-const CACHE_NAME = 'caporal-v1';
+const CACHE_NAME = 'caporal-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -26,7 +26,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Pass through socket.io and API requests directly
+  // Never cache socket.io or API requests
   if (event.request.url.includes('/socket.io/') || event.request.url.includes('/api/')) {
     return;
   }
