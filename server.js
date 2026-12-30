@@ -489,16 +489,29 @@ function reconcileClientStateProof(stateProof) {
         if (wasClosedAlready) continue;
 
         const hasItems = incT.status === 'busy' && Array.isArray(incT.order) && incT.order.length > 0;
+
+        // Preservar platos agregados más recientemente en este contenedor (en caso de multi-instancia serverless)
+        let mergedOrder = hasItems ? JSON.parse(JSON.stringify(incT.order)) : [];
+        if (hasItems && srvT.status === 'busy' && Array.isArray(srvT.order) && incUpdMs > 0) {
+          for (const srvItem of srvT.order) {
+            const itemAddedMs = srvItem.addedAt ? Date.parse(srvItem.addedAt) : 0;
+            if (itemAddedMs > incUpdMs && !mergedOrder.some(m => m.lineId === srvItem.lineId)) {
+              mergedOrder.push(srvItem);
+            }
+          }
+        }
+
+        const mergedExtra = hasItems && mergedOrder.length > incT.order.length;
         srvT.status = hasItems ? 'busy' : 'free';
-        srvT.order = hasItems ? incT.order : [];
-        srvT.mesero = hasItems ? (incT.mesero || incT.order[0].addedBy || null) : null;
-        srvT.meseroId = hasItems ? (incT.meseroId || null) : null;
-        srvT.meseroColor = hasItems ? (incT.meseroColor || '#f59e0b') : null;
-        srvT.openedAt = hasItems ? incT.openedAt : null;
+        srvT.order = mergedOrder;
+        srvT.mesero = hasItems ? (srvT.mesero || incT.mesero || mergedOrder[0].addedBy || null) : null;
+        srvT.meseroId = hasItems ? (srvT.meseroId || incT.meseroId || null) : null;
+        srvT.meseroColor = hasItems ? (srvT.meseroColor || incT.meseroColor || '#f59e0b') : null;
+        srvT.openedAt = hasItems ? (srvT.openedAt || incT.openedAt) : null;
         srvT.lastClosedAt = incT.lastClosedAt || srvT.lastClosedAt || null;
-        srvT.updatedAt = incT.updatedAt || new Date().toISOString();
-        srvT.updatedAtMs = incUpdMs || Date.now();
-        srvT.revision = incRev;
+        srvT.updatedAt = mergedExtra ? new Date().toISOString() : (incT.updatedAt || new Date().toISOString());
+        srvT.updatedAtMs = mergedExtra ? Date.now() : (incUpdMs || Date.now());
+        srvT.revision = mergedExtra ? (incRev + 1) : incRev;
         srvT.notes = hasItems ? (incT.notes || '') : '';
         changedTables = true;
       }
@@ -898,6 +911,7 @@ function resetActiveDay(authUser) {
   const tablesWithTotals = getAllTablesWithTotals();
 
   io.emit('all-tables-reset', {
+    resetEpoch: serverMeta.resetEpoch || 0,
     tables: tablesWithTotals,
     sales: [],
     outOfStock: [],
@@ -995,6 +1009,8 @@ function buildFullStatePayload(authUser, authSession) {
   const payload = {
     appName: 'LA FONDA DEL CAPORAL',
     realtimeMode: IS_SERVERLESS ? 'poll' : 'socket',
+    resetEpoch: serverMeta.resetEpoch || 0,
+    backupResetEpoch: serverMeta.backupResetEpoch || 0,
     tables: getAllTablesWithTotals(),
     menu,
     users: users.map(toSafeUser),
@@ -1268,6 +1284,7 @@ app.post('/api/tables/reset-all', requireAuth, requireAdmin, (req, res) => {
   const tablesWithTotals = resetActiveDay(req.authUser);
   res.json({
     success: true,
+    resetEpoch: serverMeta.resetEpoch || 0,
     tables: tablesWithTotals,
     sales: [],
     outOfStock: [],
@@ -1373,6 +1390,10 @@ io.use((socket, next) => {
   if (!valid) {
     return next(new Error('AUTH_REQUIRED'));
   }
+  // Si el dispositivo trae un stateProof firmado (ej. tras reinicio del contenedor), restaurarlo ANTES de emitir init-state
+  if (socket.handshake.auth && socket.handshake.auth.stateProof) {
+    reconcileClientStateProof(socket.handshake.auth.stateProof);
+  }
   socket.authToken = token;
   socket.authUser = valid.user;
   socket.sessionExpiresAt = valid.expiresAt;
@@ -1395,6 +1416,8 @@ io.on('connection', (socket) => {
   if (!authUser) return;
 
   const initPayload = {
+    resetEpoch: serverMeta.resetEpoch || 0,
+    backupResetEpoch: serverMeta.backupResetEpoch || 0,
     tables: getAllTablesWithTotals(),
     menu,
     users: users.map(toSafeUser),

@@ -1,9 +1,9 @@
-const CACHE_NAME = 'caporal-v4';
+const CACHE_NAME = 'caporal-v5';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
-  '/css/style.css?v=4',
-  '/js/app.js?v=4',
+  '/css/style.css?v=5',
+  '/js/app.js?v=5',
   '/manifest.json'
 ];
 

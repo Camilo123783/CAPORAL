@@ -11,11 +11,14 @@
   const EXPIRES_KEY = 'caporal_auth_expires';
   const USER_CACHE_KEY = 'caporal_auth_user';
   const STATE_PROOF_KEY = 'caporal_state_proof';
+  const TABLES_CACHE_KEY = 'caporal_tables_cache_v5';
+  const RESET_EPOCH_KEY = 'caporal_reset_epoch_v5';
 
   // Auth & Realtime State
   let authToken = null;
   let sessionExpiresAt = null;
   let stateProof = localStorage.getItem(STATE_PROOF_KEY) || null;
+  let clientResetEpoch = Number(localStorage.getItem(RESET_EPOCH_KEY) || 0);
   let realtimeMode = 'socket'; // 'socket' | 'poll'
   let socket = null;
   let pollIntervalId = null;
@@ -24,6 +27,13 @@
 
   // App State
   let tables = [];
+  try {
+    const cachedTablesRaw = localStorage.getItem(TABLES_CACHE_KEY);
+    if (cachedTablesRaw) {
+      const parsed = JSON.parse(cachedTablesRaw);
+      if (Array.isArray(parsed)) tables = parsed;
+    }
+  } catch (_) {}
   let menu = { desayuno: [], almuerzo: [] };
   let users = [];
   let currentUser = null;
@@ -44,9 +54,10 @@
   let checkoutPaymentMethod = 'Efectivo';
   let currentReceiptTableId = null;
 
-  // Mutation Queue & Anti-Bounce Protection
+  // Mutation Queue, Generation Counter & Anti-Bounce Protection
   let mutationChain = Promise.resolve();
   let pendingMutationsCount = 0;
+  let clientMutationSeq = 0; // Evita que un poll viejo en vuelo sobrescriba un pedido recién hecho
   const lastAddTapByItem = new Map(); // itemId -> timestamp (evita doble toque accidental < 220ms)
 
   // DOM Elements: Login
@@ -233,6 +244,13 @@
       stateProof = token;
       try { localStorage.setItem(STATE_PROOF_KEY, token); } catch (_) {}
     }
+  }
+
+  function persistLocalTablesCache() {
+    try {
+      localStorage.setItem(RESET_EPOCH_KEY, String(clientResetEpoch || 0));
+      localStorage.setItem(TABLES_CACHE_KEY, JSON.stringify(tables));
+    } catch (_) {}
   }
 
   let activeToasts = [];
@@ -662,7 +680,7 @@
     }
 
     socket = io({
-      auth: (cb) => cb({ token: authToken }),
+      auth: (cb) => cb({ token: authToken, stateProof: stateProof || undefined }),
       reconnection: true,
       reconnectionAttempts: 4,
       reconnectionDelay: 1500,
@@ -758,8 +776,15 @@
     });
 
     socket.on('all-tables-reset', (data) => {
+      clientMutationSeq += 1;
+      if (data && data.resetEpoch) {
+        clientResetEpoch = Number(data.resetEpoch) || Date.now();
+      } else {
+        clientResetEpoch = Date.now();
+      }
       if (data.tables) {
         tables = data.tables;
+        persistLocalTablesCache();
         renderTablesView();
         if (activeTableId) {
           exitActiveTableToGrid();
@@ -782,10 +807,35 @@
   }
 
   let isSyncingState = false;
+  let isPushingBehindProof = false;
+
+  async function pushStateProofToServer() {
+    if (!authToken || !stateProof || isPushingBehindProof) return;
+    isPushingBehindProof = true;
+    try {
+      const seqStart = clientMutationSeq;
+      const res = await authFetch('/api/state/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stateProof })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (pendingMutationsCount === 0 && clientMutationSeq === seqStart) {
+          applyFullState(data);
+        }
+      }
+    } catch (_) {
+    } finally {
+      isPushingBehindProof = false;
+    }
+  }
+
   async function syncStateFromServer(forceReconcile = false) {
     if (!authToken || isSyncingState) return;
     if (!forceReconcile && pendingMutationsCount > 0) return;
 
+    const seqBeforeFetch = clientMutationSeq;
     isSyncingState = true;
     try {
       let res;
@@ -800,9 +850,11 @@
       }
       if (!res.ok) return;
       const data = await res.json();
-      if (pendingMutationsCount === 0) {
-        applyFullState(data);
+      // CRÍTICO: Si el mesero agregó/modificó algo mientras esta petición estaba viajando, descartar esta respuesta vieja
+      if (pendingMutationsCount > 0 || (!forceReconcile && clientMutationSeq !== seqBeforeFetch)) {
+        return;
       }
+      applyFullState(data);
     } catch (err) {
       // Silencioso en background para no interrumpir al mesero
     } finally {
@@ -813,12 +865,54 @@
   function applyFullState(data) {
     if (!data) return;
     if (data.realtimeMode) realtimeMode = data.realtimeMode;
-    if (data.stateToken) saveStateProof(data.stateToken);
 
     const prevPhase = currentPhase;
     const menuWasEmpty = !menu.almuerzo.length && !menu.desayuno.length;
 
-    if (Array.isArray(data.tables)) tables = data.tables;
+    const incomingEpoch = Number(data.resetEpoch) || 0;
+    let serverIsBehind = false;
+
+    if (incomingEpoch > clientResetEpoch) {
+      // Hubo un reinicio general legítimo ejecutado por Camilo
+      clientResetEpoch = incomingEpoch;
+      if (Array.isArray(data.tables)) {
+        tables = data.tables;
+      }
+    } else if (Array.isArray(data.tables)) {
+      if (incomingEpoch < clientResetEpoch && clientResetEpoch > 0) {
+        serverIsBehind = true;
+      }
+      // Fusión monotónica por revisión: NUNCA degradar una mesa ocupada con una versión vieja o en cero de un contenedor frío
+      const localMap = new Map(tables.map(t => [t.id, t]));
+      tables = data.tables.map(incT => {
+        const locT = localMap.get(incT.id);
+        if (!locT) return incT;
+
+        const locRev = Number(locT.revision) || 0;
+        const incRev = Number(incT.revision) || 0;
+        const locHasItems = locT.status === 'busy' && Array.isArray(locT.order) && locT.order.length > 0;
+        const incHasItems = incT.status === 'busy' && Array.isArray(incT.order) && incT.order.length > 0;
+
+        if (locRev > incRev) {
+          serverIsBehind = true;
+          return locT;
+        }
+        if (locHasItems && !incHasItems && incRev === 0) {
+          serverIsBehind = true;
+          return locT;
+        }
+        return incT;
+      });
+    }
+
+    if (!serverIsBehind && data.stateToken) {
+      saveStateProof(data.stateToken);
+    } else if (serverIsBehind && stateProof) {
+      setTimeout(() => pushStateProofToServer(), 150);
+    }
+
+    persistLocalTablesCache();
+
     if (data.menu) menu = data.menu;
     if (Array.isArray(data.users)) users = data.users;
     if (data.currentUser) currentUser = data.currentUser;
@@ -844,10 +938,16 @@
     if (!updatedTable) return;
     const idx = tables.findIndex(t => t.id === updatedTable.id);
     if (idx !== -1) {
+      const locRev = Number(tables[idx].revision) || 0;
+      const incRev = Number(updatedTable.revision) || 0;
+      if (incRev < locRev) {
+        return;
+      }
       tables[idx] = updatedTable;
     } else {
       tables.push(updatedTable);
     }
+    persistLocalTablesCache();
     renderTablesView();
     if (activeTableId === updatedTable.id) {
       renderActiveTableOrder();
@@ -908,7 +1008,15 @@
       userAvatar.style.backgroundColor = currentUser.color || '#f59e0b';
     }
     if (userNameHeader) {
-      userNameHeader.textContent = currentUser.name;
+      const fullName = currentUser.name || '';
+      const parenIdx = fullName.indexOf(' (');
+      if (parenIdx !== -1) {
+        const first = escapeHtml(fullName.slice(0, parenIdx));
+        const extra = escapeHtml(fullName.slice(parenIdx));
+        userNameHeader.innerHTML = `<span class="user-first-name">${first}</span><span class="user-extra-name">${extra}</span>`;
+      } else {
+        userNameHeader.textContent = fullName;
+      }
     }
     updateAdminControls();
     updateHeaderOffsetVar();
@@ -1241,16 +1349,13 @@
     viewTables.style.display = 'none';
     viewOrderDetail.style.display = 'block';
     btnHeaderBack.style.display = 'flex';
+    bodyEl.classList.add('in-table-view');
     if (headerOwnerBadge) headerOwnerBadge.style.display = 'none';
 
     updateHeaderOffsetVar();
     renderActiveTableOrder();
     renderMenuCatalog();
     window.scrollTo({ top: 0, behavior: 'auto' });
-
-    if (pendingMutationsCount === 0) {
-      syncStateFromServer(false);
-    }
   }
 
   function exitActiveTableToGrid() {
@@ -1258,8 +1363,10 @@
     viewOrderDetail.style.display = 'none';
     viewTables.style.display = 'block';
     btnHeaderBack.style.display = 'none';
+    bodyEl.classList.remove('in-table-view');
     if (headerOwnerBadge) headerOwnerBadge.style.display = 'none';
     headerTableTitle.textContent = 'Comandas en vivo';
+    updateHeaderOffsetVar();
     renderTablesView();
   }
 
@@ -1388,6 +1495,7 @@
     if (!table || !table.order) return;
 
     // 1. Actualización OPTIMISTA instantánea (0ms de espera visual)
+    clientMutationSeq += 1;
     let idx = lineId ? table.order.findIndex(it => it.lineId === lineId) : -1;
     if (idx === -1 && itemId) {
       idx = table.order.findIndex(it => it.id === itemId);
@@ -1405,7 +1513,9 @@
       table.meseroColor = null;
       table.openedAt = null;
     }
+    table.revision = (Number(table.revision) || 0) + 1;
     recalculateLocalTableTotals(table);
+    persistLocalTablesCache();
     renderActiveTableOrder();
     updateCatalogQuantitiesInPlace();
     renderTablesView();
@@ -1619,6 +1729,7 @@
     if (!table) return;
 
     // 1. Actualización OPTIMISTA INMEDIATA (el mesero ve el producto y quién queda A cargo al instante)
+    clientMutationSeq += 1;
     if (!Array.isArray(table.order)) table.order = [];
     const wasTableEmpty = table.order.length === 0 || table.status !== 'busy';
     const waiterName = currentUser.name;
@@ -1659,7 +1770,9 @@
       table.meseroColor = waiterColor;
     }
 
+    table.revision = (Number(table.revision) || 0) + 1;
     recalculateLocalTableTotals(table);
+    persistLocalTablesCache();
     renderActiveTableOrder();
     updateCatalogQuantitiesInPlace();
     renderTablesView();
@@ -1940,6 +2053,7 @@
     }
 
     const opId = generateOpId();
+    clientMutationSeq += 1;
     btnConfirmPayAndFree.disabled = true;
     btnConfirmPayAndFree.textContent = 'Procesando cobro...';
 
@@ -2283,6 +2397,7 @@
       btnConfirmResetAll.textContent = 'Reiniciando...';
 
       try {
+        clientMutationSeq += 1;
         await mutationChain;
         const { ok, data } = await authMutateWithRetry('/api/tables/reset-all', {});
         closeResetConfirmModal();
@@ -2292,8 +2407,15 @@
           return;
         }
 
+        if (data.resetEpoch) {
+          clientResetEpoch = Number(data.resetEpoch) || Date.now();
+        } else {
+          clientResetEpoch = Date.now();
+        }
+
         if (data.tables) {
           tables = data.tables;
+          persistLocalTablesCache();
           renderTablesView();
           if (activeTableId) {
             exitActiveTableToGrid();
