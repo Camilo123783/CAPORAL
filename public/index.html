@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="/css/style.css?v=6">
+  <link rel="stylesheet" href="/css/style.css?v=7">
 </head>
 <body class="phase-almuerzo">
 
@@ -44,10 +44,13 @@
             <input
               type="password"
               id="loginPinInput"
-              inputmode="numeric"
-              maxlength="12"
-              placeholder="Ingresa la clave..."
+              inputmode="text"
+              maxlength="16"
+              placeholder="Ingresa tu clave..."
               autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
               required
             >
             <button type="button" id="btnToggleLoginPin" class="btn-toggle-pin" title="Mostrar u ocultar clave">👁️</button>
@@ -406,7 +409,7 @@
         <div id="switchUserPinBox" class="switch-user-pin-box" style="display: none;">
           <p class="text-xs mb-2">Ingresa la clave para cambiar a <strong id="switchTargetUserName">Usuario</strong>:</p>
           <div class="switch-pin-row">
-            <input type="password" id="switchUserPinInput" inputmode="numeric" placeholder="Clave..." autocomplete="off">
+            <input type="password" id="switchUserPinInput" inputmode="text" placeholder="Clave..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
             <button type="button" id="btnConfirmSwitchUser" class="btn-confirm-switch">Entrar</button>
           </div>
           <div id="switchUserError" class="login-error-msg mt-2" style="display: none;"></div>
@@ -505,7 +508,7 @@
               <strong>⚠️ Confirmación de Admin Camilo:</strong> Ingresa tu clave para borrar definitivamente el respaldo de cuentas cerradas del día:
             </p>
             <div class="switch-pin-row">
-              <input type="password" id="backupResetPinInput" inputmode="numeric" placeholder="Clave de Camilo..." autocomplete="off">
+              <input type="password" id="backupResetPinInput" inputmode="text" placeholder="Clave de Camilo..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
               <button type="button" id="btnConfirmResetBackup" class="btn-danger-reset-sm">Confirmar</button>
               <button type="button" id="btnCancelResetBackup" class="btn-cancel-reset-sm">Cancelar</button>
             </div>
@@ -575,6 +578,6 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/js/app.js?v=6"></script>
+  <script src="/js/app.js?v=7"></script>
 </body>
 </html>

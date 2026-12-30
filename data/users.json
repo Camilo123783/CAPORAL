@@ -1,7 +1,7 @@
 [
-  { "id": "u1", "name": "Camilo", "role": "admin", "color": "#f59e0b", "icon": "", "pin": "456" },
-  { "id": "u2", "name": "Cristian (Jefe de meseros)", "role": "mesero", "color": "#10b981", "icon": "", "pin": "456" },
-  { "id": "u3", "name": "Ivan (Dario)", "role": "mesero", "color": "#38bdf8", "icon": "", "pin": "456" },
-  { "id": "u4", "name": "Mauricio (MegaMente)", "role": "mesero", "color": "#ec4899", "icon": "", "pin": "456" },
-  { "id": "u5", "name": "Lorena", "role": "mesero", "color": "#a855f7", "icon": "", "pin": "456" }
+  { "id": "u1", "name": "Camilo (Admin)", "role": "admin", "color": "#f59e0b", "icon": "", "pin": "xx" },
+  { "id": "u2", "name": "Cristian (Jefe de meseros)", "role": "mesero", "color": "#10b981", "icon": "", "pin": "69" },
+  { "id": "u3", "name": "Ivan (Dario)", "role": "mesero", "color": "#38bdf8", "icon": "", "pin": "iv" },
+  { "id": "u4", "name": "Mauricio (MegaMente)", "role": "mesero", "color": "#ec4899", "icon": "", "pin": "mm" },
+  { "id": "u5", "name": "Lorena", "role": "mesero", "color": "#a855f7", "icon": "", "pin": "lor" }
 ]

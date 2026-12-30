@@ -199,25 +199,30 @@ function cleanOldOpIds() {
 setInterval(cleanOldOpIds, 5 * 60 * 1000).unref();
 
 let menu = readJSONSafe(path.join(SEED_DIR, 'menu.json'), readJSONSafe(MENU_FILE, { desayuno: [], almuerzo: [] }));
-let users = readJSONSafe(path.join(SEED_DIR, 'users.json'), readJSONSafe(USERS_FILE, [
-  { id: 'u1', name: 'Camilo', role: 'admin', color: '#f59e0b', icon: '', pin: '456' },
-  { id: 'u2', name: 'Cristian (Jefe de meseros)', role: 'mesero', color: '#10b981', icon: '', pin: '456' },
-  { id: 'u3', name: 'Ivan (Dario)', role: 'mesero', color: '#38bdf8', icon: '', pin: '456' },
-  { id: 'u4', name: 'Mauricio (MegaMente)', role: 'mesero', color: '#ec4899', icon: '', pin: '456' },
-  { id: 'u5', name: 'Lorena', role: 'mesero', color: '#a855f7', icon: '', pin: '456' }
-]));
+const DEFAULT_USERS = [
+  { id: 'u1', name: 'Camilo (Admin)', role: 'admin', color: '#f59e0b', icon: '', pin: 'xx' },
+  { id: 'u2', name: 'Cristian (Jefe de meseros)', role: 'mesero', color: '#10b981', icon: '', pin: '69' },
+  { id: 'u3', name: 'Ivan (Dario)', role: 'mesero', color: '#38bdf8', icon: '', pin: 'iv' },
+  { id: 'u4', name: 'Mauricio (MegaMente)', role: 'mesero', color: '#ec4899', icon: '', pin: 'mm' },
+  { id: 'u5', name: 'Lorena', role: 'mesero', color: '#a855f7', icon: '', pin: 'lor' }
+];
+let users = readJSONSafe(path.join(SEED_DIR, 'users.json'), readJSONSafe(USERS_FILE, DEFAULT_USERS));
 
 users = users.map(u => {
+  const def = DEFAULT_USERS.find(d => d.id === u.id);
   const isCamilo = u.id === 'u1' || (u.name && u.name.trim().toLowerCase().includes('camilo'));
   let name = u.name;
+  if (u.id === 'u1' && name === 'Camilo') {
+    name = 'Camilo (Admin)';
+  }
   if (u.id === 'u2' && name && name.includes('Alejito')) {
     name = 'Cristian (Jefe de meseros)';
   }
   return {
     ...u,
-    name,
+    name: name || (def && def.name) || 'Usuario',
     role: isCamilo ? 'admin' : (u.role || 'mesero'),
-    pin: u.pin ? String(u.pin) : '456'
+    pin: u.pin ? String(u.pin) : ((def && def.pin) || '456')
   };
 });
 
@@ -951,8 +956,8 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(404).json({ error: 'Usuario no encontrado.' });
   }
 
-  const expectedPin = String(user.pin || '456').trim();
-  if (String(pin).trim() !== expectedPin) {
+  const expectedPin = String(user.pin || '').trim().toLowerCase();
+  if (String(pin).trim().toLowerCase() !== expectedPin) {
     return res.status(401).json({ error: 'Clave incorrecta. Intenta de nuevo.' });
   }
 
@@ -1341,9 +1346,9 @@ app.post('/api/admin/closed-bills-backup', requireAuth, requireAdmin, (req, res)
 app.post('/api/admin/closed-bills-backup/reset', requireAuth, requireAdmin, (req, res) => {
   const { pin } = req.body || {};
   const adminRecord = users.find(u => u.id === req.authUser.id);
-  const expectedPin = String((adminRecord && adminRecord.pin) || '456').trim();
+  const expectedPin = String((adminRecord && adminRecord.pin) || 'xx').trim().toLowerCase();
 
-  if (!pin || String(pin).trim() !== expectedPin) {
+  if (!pin || String(pin).trim().toLowerCase() !== expectedPin) {
     return res.status(401).json({
       error: 'Clave incorrecta. Debes ingresar tu clave de administrador (Camilo) para reiniciar el respaldo.'
     });
