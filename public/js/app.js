@@ -130,6 +130,13 @@
   const salesModal = document.getElementById('salesModal');
   const backupPanelModal = document.getElementById('backupPanelModal');
   const resetAllConfirmModal = document.getElementById('resetAllConfirmModal');
+  const appConfirmModal = document.getElementById('appConfirmModal');
+  const appConfirmTitle = document.getElementById('appConfirmTitle');
+  const appConfirmMessage = document.getElementById('appConfirmMessage');
+  const appConfirmSummary = document.getElementById('appConfirmSummary');
+  const btnAppConfirmAccept = document.getElementById('btnAppConfirmAccept');
+  const btnAppConfirmCancel = document.getElementById('btnAppConfirmCancel');
+  const btnCloseAppConfirmX = document.getElementById('btnCloseAppConfirmX');
 
   // User Switch & Session Elements
   const sessionExpiryText = document.getElementById('sessionExpiryText');
@@ -431,8 +438,80 @@
   }
 
   function closeAllModals() {
-    [checkoutModal, userProfileModal, salesModal, outOfStockModal, backupPanelModal, resetAllConfirmModal]
+    [checkoutModal, userProfileModal, salesModal, outOfStockModal, backupPanelModal, resetAllConfirmModal, appConfirmModal]
       .forEach(m => { if (m) m.classList.remove('open'); });
+    if (pendingConfirmResolver) {
+      const resolve = pendingConfirmResolver;
+      pendingConfirmResolver = null;
+      resolve(false);
+    }
+  }
+
+  // Modal de Confirmación Nativo del Programa (sin window.confirm del navegador)
+  let pendingConfirmResolver = null;
+
+  function showAppConfirm({ title, messageHtml, summaryHtml = '', confirmText = 'Confirmar', cancelText = 'Cancelar' }) {
+    return new Promise((resolve) => {
+      if (!appConfirmModal) {
+        resolve(true);
+        return;
+      }
+      if (pendingConfirmResolver) {
+        pendingConfirmResolver(false);
+      }
+      pendingConfirmResolver = resolve;
+
+      appConfirmTitle.textContent = title || '¿Confirmar acción?';
+      appConfirmMessage.innerHTML = messageHtml || '';
+      if (summaryHtml) {
+        appConfirmSummary.innerHTML = summaryHtml;
+        appConfirmSummary.style.display = 'flex';
+      } else {
+        appConfirmSummary.style.display = 'none';
+      }
+      btnAppConfirmAccept.textContent = confirmText;
+      btnAppConfirmCancel.textContent = cancelText;
+
+      vibrate(22);
+      appConfirmModal.classList.add('open');
+    });
+  }
+
+  function resolveAppConfirm(accepted) {
+    if (appConfirmModal) {
+      appConfirmModal.classList.remove('open');
+    }
+    if (pendingConfirmResolver) {
+      const resolve = pendingConfirmResolver;
+      pendingConfirmResolver = null;
+      resolve(Boolean(accepted));
+    }
+  }
+
+  if (btnAppConfirmAccept) {
+    btnAppConfirmAccept.addEventListener('click', () => {
+      vibrate(25);
+      resolveAppConfirm(true);
+    });
+  }
+  if (btnAppConfirmCancel) {
+    btnAppConfirmCancel.addEventListener('click', () => {
+      vibrate(15);
+      resolveAppConfirm(false);
+    });
+  }
+  if (btnCloseAppConfirmX) {
+    btnCloseAppConfirmX.addEventListener('click', () => {
+      vibrate(15);
+      resolveAppConfirm(false);
+    });
+  }
+  if (appConfirmModal) {
+    appConfirmModal.addEventListener('click', (e) => {
+      if (e.target === appConfirmModal) {
+        resolveAppConfirm(false);
+      }
+    });
   }
 
   // Cerrar modales al tocar el fondo oscuro o presionar Escape
@@ -2015,7 +2094,7 @@
     const grandTotal = items.reduce((s, it) => s + (it.price * it.qty), 0);
     const salonName = table.salon === 'grande' ? 'Salón Grande' : 'Salón Pequeño';
 
-    let text = `🥩 *LA FONDA DEL CAPORAL*\n`;
+    let text = `*LA FONDA DEL CAPORAL*\n`;
     text += `📍 *${table.name.toUpperCase()}* (${salonName})\n`;
     text += `📅 *Fecha:* ${new Date().toLocaleString('es-CO')}\n`;
     text += `👤 *Mesero a cargo:* ${table.mesero || (currentUser ? currentUser.name : 'Mesero')}\n`;
@@ -2048,7 +2127,15 @@
     }
     const grandTotal = items.reduce((s, it) => s + (it.price * it.qty), 0);
 
-    if (!confirm(`¿Confirmar cobro de ${formatCOP(grandTotal)} y liberar ${table.name}?`)) {
+    const confirmed = await showAppConfirm({
+      title: `¿Cobrar y liberar ${table.name}?`,
+      messageHtml: `La cuenta se guardará como pagada en <strong>${escapeHtml(checkoutPaymentMethod)}</strong> y <strong>${escapeHtml(table.name)}</strong> quedará libre para nuevos clientes.`,
+      summaryHtml: `<span><strong>${escapeHtml(table.name)}</strong> · ${escapeHtml(checkoutPaymentMethod)}</span><strong class="text-gold" style="font-size:1.1rem;">${formatCOP(grandTotal)}</strong>`,
+      confirmText: '✅ Sí, Cobrar y Liberar',
+      cancelText: 'Cancelar'
+    });
+
+    if (!confirmed) {
       return;
     }
 

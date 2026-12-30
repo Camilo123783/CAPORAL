@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="/css/style.css?v=5">
+  <link rel="stylesheet" href="/css/style.css?v=6">
 </head>
 <body class="phase-almuerzo">
 
@@ -26,7 +26,6 @@
   <div id="loginScreen" class="login-screen-overlay">
     <div class="login-card">
       <div class="login-brand">
-        <div class="login-logo-circle">🥩</div>
         <h1 class="login-title">LA FONDA DEL CAPORAL</h1>
         <p class="login-subtitle">Acceso exclusivo para personal autorizado</p>
       </div>
@@ -82,7 +81,6 @@
           </svg>
         </button>
         <div class="brand-group">
-          <div class="brand-badge">🥩</div>
           <div>
             <h1 class="brand-title">LA FONDA DEL CAPORAL</h1>
             <div class="header-sub">
@@ -313,7 +311,7 @@
       <div class="modal-card receipt-card">
         <button class="modal-close-btn" id="btnReceiptCloseX" title="Cerrar">✕</button>
         <div class="receipt-header">
-          <div class="receipt-logo">🥩 LA FONDA DEL CAPORAL 🥩</div>
+          <div class="receipt-logo">LA FONDA DEL CAPORAL</div>
           <p class="receipt-sub">Auténtico Sabor Llanero y Tradicional</p>
           <div class="receipt-divider"></div>
           <div class="receipt-meta">
@@ -553,9 +551,30 @@
       </div>
     </div>
 
+    <!-- MODAL NATIVO DE CONFIRMACIÓN DEL PROGRAMA (REEMPLAZA DIALOGOS DEL NAVEGADOR) -->
+    <div id="appConfirmModal" class="modal-overlay confirm-native-overlay">
+      <div class="modal-card reset-confirm-card app-confirm-card">
+        <button type="button" class="modal-close-btn" id="btnCloseAppConfirmX" title="Cerrar">✕</button>
+        <div class="reset-confirm-content">
+          <div class="app-confirm-icon-box" id="appConfirmIconBox">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3">
+              <path d="M20 6 9 17l-5-5"></path>
+            </svg>
+          </div>
+          <h3 class="reset-confirm-title" id="appConfirmTitle">¿Confirmar acción?</h3>
+          <p class="reset-confirm-desc" id="appConfirmMessage"></p>
+          <div class="app-confirm-summary-pill" id="appConfirmSummary" style="display: none;"></div>
+          <div class="reset-confirm-actions mt-2">
+            <button type="button" id="btnAppConfirmCancel" class="btn-cancel-reset">Cancelar</button>
+            <button type="button" id="btnAppConfirmAccept" class="btn-accept-native">Confirmar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/js/app.js?v=5"></script>
+  <script src="/js/app.js?v=6"></script>
 </body>
 </html>
