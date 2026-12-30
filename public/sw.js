@@ -1,9 +1,9 @@
-const CACHE_NAME = 'caporal-v3';
+const CACHE_NAME = 'caporal-v4';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
-  '/css/style.css',
-  '/js/app.js',
+  '/css/style.css?v=4',
+  '/js/app.js?v=4',
   '/manifest.json'
 ];
 
@@ -26,12 +26,22 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Never cache socket.io or API requests
-  if (event.request.url.includes('/socket.io/') || event.request.url.includes('/api/')) {
+  // Nunca interceptar Socket.IO, APIs ni peticiones que no sean GET
+  if (
+    event.request.method !== 'GET' ||
+    event.request.url.includes('/socket.io/') ||
+    event.request.url.includes('/api/')
+  ) {
     return;
   }
 
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request, { cache: 'no-cache' })
+      .then((networkRes) => {
+        const clone = networkRes.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+        return networkRes;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

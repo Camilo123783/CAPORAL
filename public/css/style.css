@@ -100,14 +100,20 @@ body {
 
 .app-container {
   width: 100%;
-  max-width: 1400px;
+  max-width: 1440px;
   margin: 0 auto;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-bottom: calc(85px + var(--safe-bottom));
-  overflow-x: hidden;
+  padding-bottom: calc(95px + var(--safe-bottom));
+  overflow-x: clip;
+}
+
+.view-section {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* ==========================================================================
@@ -134,17 +140,21 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  flex: 1;
 }
 
 .back-btn {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
+  flex-shrink: 0;
 }
 
 .brand-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .brand-badge {
@@ -210,6 +220,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Botón de Cambio Rápido de Fase (1 Clic) en el Header */
@@ -670,20 +681,24 @@ body.phase-desayuno .salon-tab.active .salon-tab-count {
    ========================================================================== */
 .table-bill-bar {
   position: sticky;
-  top: 0;
+  top: var(--header-offset, 57px);
   z-index: 40;
   background: #141c2e;
   background: rgba(14, 21, 35, 0.96);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1.5px solid var(--accent-gold);
-  padding: 8px 12px;
+  padding: 9px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   box-sizing: border-box;
+}
+
+.table-bill-info {
+  min-width: 0;
 }
 
 @media (max-width: 480px) {
@@ -783,6 +798,8 @@ body.phase-desayuno .salon-tab.active .salon-tab-count {
   border-radius: var(--radius-lg);
   padding: 12px 14px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -886,6 +903,8 @@ body.phase-desayuno .salon-tab.active .salon-tab-count {
 .menu-catalog-section {
   padding: 0;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -1011,46 +1030,56 @@ body.phase-desayuno .cat-tab.active {
   box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
 }
 
-/* Order detail responsive layout */
+/* Order detail responsive layout (min-width: 0 previene cualquier corte o desborde derecho) */
 .order-detail-layout {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
   max-width: 100%;
-  padding: 0 10px;
+  min-width: 0;
+  padding: 12px 12px 32px;
   box-sizing: border-box;
 }
 
-@media (min-width: 960px) {
+@media (min-width: 920px) {
   .order-detail-layout {
     display: grid;
-    grid-template-columns: 440px 1fr;
-    gap: 24px;
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+    gap: 18px;
     align-items: start;
-    padding: 0 16px;
+    padding: 14px 16px 36px;
   }
 
   .current-order-box {
     position: sticky;
-    top: calc(65px + var(--safe-top));
-    max-height: calc(100vh - 85px);
+    top: calc(var(--header-offset, 58px) + 74px);
+    max-height: calc(100dvh - 155px);
     overflow-y: auto;
+  }
+}
+
+@media (min-width: 1280px) {
+  .order-detail-layout {
+    grid-template-columns: 410px minmax(0, 1fr);
+    gap: 24px;
+    padding: 16px 20px 40px;
   }
 }
 
 /* Products Cards Grid */
 .menu-items-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
 
-@media (min-width: 600px) {
+@media (min-width: 560px) {
   .menu-items-grid {
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
     gap: 12px;
   }
 }
@@ -1170,6 +1199,8 @@ body.phase-desayuno .btn-add-item {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 12px;
+  overflow-y: auto;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;
@@ -1182,20 +1213,20 @@ body.phase-desayuno .btn-add-item {
 
 .modal-card {
   position: relative !important;
+  margin: auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  width: calc(100% - 24px);
+  width: 100%;
   max-width: 440px;
-  max-height: 90vh;
-  max-height: 88dvh;
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 22px 18px 18px 18px;
   box-sizing: border-box;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8);
-  transform: translateY(20px) scale(0.96);
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform: translateY(16px) scale(0.97);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .modal-card.large {
@@ -1280,7 +1311,9 @@ body.phase-desayuno .btn-add-item {
 
 .receipt-meta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 4px 10px;
   font-size: 0.75rem;
   color: var(--text-secondary);
 }
@@ -1535,19 +1568,19 @@ body.phase-desayuno .btn-add-item {
   margin-bottom: 4px;
 }
 
-/* Toast */
+/* Toast (ubicado por encima de la barra flotante inferior) */
 .toast-container {
   position: fixed;
-  bottom: calc(16px + var(--safe-bottom));
-  left: 14px;
-  right: 14px;
-  max-width: 500px;
+  bottom: calc(62px + var(--safe-bottom));
+  left: 12px;
+  right: 12px;
+  max-width: 480px;
   margin: 0 auto;
   z-index: 120;
   pointer-events: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .toast {
@@ -1944,19 +1977,19 @@ input, select, textarea {
     radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.12), transparent 50%),
     #090d16;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 18px 14px;
+  padding: 16px 12px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .login-card {
   width: 100%;
   max-width: 430px;
+  margin: auto;
   background: rgba(20, 28, 46, 0.96);
   border: 1px solid rgba(245, 158, 11, 0.3);
   border-radius: 22px;
-  padding: 24px 20px;
+  padding: 22px 18px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
 }
 
@@ -2568,5 +2601,128 @@ input, select, textarea {
     padding: 7px 12px !important;
     font-size: 0.76rem !important;
     gap: 5px !important;
+  }
+}
+
+/* ==========================================================================
+   FEEDBACK VISUAL INSTANTÁNEO, CONTADOR EN MESA Y PULIDO RESPONSIVE
+   ========================================================================== */
+.min-w-0 {
+  min-width: 0;
+}
+
+.truncate-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.product-in-table-badge {
+  flex-shrink: 0;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.product-add-card.in-current-order {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.07), var(--bg-card));
+}
+
+.btn-add-item.just-added {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #ffffff !important;
+  transform: scale(0.96);
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.45) !important;
+}
+
+.btn-checkout.is-empty {
+  opacity: 0.55;
+}
+
+.table-owner-pill.has-owner {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
+.table-card-top {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.table-card-owner-badge {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .table-bill-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .table-bill-info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+  }
+  .table-bill-total {
+    margin-top: 0;
+    flex-shrink: 0;
+  }
+  .table-bill-right {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+  }
+  .table-owner-corner-box {
+    align-items: flex-start;
+    min-width: 0;
+    flex: 1;
+  }
+  .table-owner-pill {
+    max-width: 100%;
+    overflow: hidden;
+  }
+  #orderViewMesero {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 390px) {
+  .app-header {
+    padding-left: 10px;
+    padding-right: 10px;
+    gap: 6px;
+  }
+  .brand-title {
+    max-width: 108px;
+    font-size: 0.78rem;
+  }
+  #userNameHeader {
+    max-width: 56px;
+  }
+  .order-item-row {
+    flex-wrap: wrap;
+  }
+  .order-item-info {
+    flex: 1 1 100%;
   }
 }

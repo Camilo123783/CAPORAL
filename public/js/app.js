@@ -1,6 +1,6 @@
 // ==========================================================================
-// LA FONDA DEL CAPORAL - Client Application Controller
-// Sesión de 24h, Persistencia Robusta, Mesero a Cargo + Apoyo y Respaldo Admin
+// LA FONDA DEL CAPORAL - Client Application Controller (v4 Auditada)
+// Sesión 24h, UI Optimista Instantánea, Idempotencia Anti-Duplicados y Respaldo
 // ==========================================================================
 
 (function() {
@@ -10,11 +10,15 @@
   const TOKEN_KEY = 'caporal_auth_token';
   const EXPIRES_KEY = 'caporal_auth_expires';
   const USER_CACHE_KEY = 'caporal_auth_user';
+  const STATE_PROOF_KEY = 'caporal_state_proof';
 
   // Auth & Realtime State
   let authToken = null;
   let sessionExpiresAt = null;
+  let stateProof = localStorage.getItem(STATE_PROOF_KEY) || null;
+  let realtimeMode = 'socket'; // 'socket' | 'poll'
   let socket = null;
+  let pollIntervalId = null;
   let selectedLoginUserId = null;
   let pendingSwitchUser = null;
 
@@ -40,12 +44,15 @@
   let checkoutPaymentMethod = 'Efectivo';
   let currentReceiptTableId = null;
 
-  // Sequential mutation queue (evita condiciones de carrera al tocar "+ Agregar" rápido)
+  // Mutation Queue & Anti-Bounce Protection
   let mutationChain = Promise.resolve();
+  let pendingMutationsCount = 0;
+  const lastAddTapByItem = new Map(); // itemId -> timestamp (evita doble toque accidental < 220ms)
 
   // DOM Elements: Login
   const loginScreen = document.getElementById('loginScreen');
   const appContainer = document.getElementById('app');
+  const appHeader = document.querySelector('.app-header');
   const loginForm = document.getElementById('loginForm');
   const loginUsersList = document.getElementById('loginUsersList');
   const loginPinInput = document.getElementById('loginPinInput');
@@ -62,8 +69,6 @@
   const phaseLabel = document.getElementById('phaseLabel');
   const phaseNextLabel = document.getElementById('phaseNextLabel');
   const headerOwnerBadge = document.getElementById('headerOwnerBadge');
-  const headerOwnerDot = document.getElementById('headerOwnerDot');
-  const headerOwnerName = document.getElementById('headerOwnerName');
 
   const btnUserProfile = document.getElementById('btnUserProfile');
   const userAvatar = document.getElementById('userAvatar');
@@ -86,6 +91,7 @@
   const orderViewSalonBadge = document.getElementById('orderViewSalonBadge');
   const orderViewMesero = document.getElementById('orderViewMesero');
   const orderViewOwnerAvatar = document.getElementById('orderViewOwnerAvatar');
+  const orderViewOwnerPill = document.getElementById('orderViewOwnerPill');
   const orderViewHelperNote = document.getElementById('orderViewHelperNote');
   const orderViewTotal = document.getElementById('orderViewTotal');
   const orderItemsCount = document.getElementById('orderItemsCount');
@@ -150,9 +156,21 @@
   const receiptGrandTotal = document.getElementById('receiptGrandTotal');
   const inputReceivedCash = document.getElementById('inputReceivedCash');
   const displayCashChange = document.getElementById('displayCashChange');
+  const cashCalcRow = document.getElementById('cashCalcRow');
   const btnShareReceiptWA = document.getElementById('btnShareReceiptWA');
   const btnConfirmPayAndFree = document.getElementById('btnConfirmPayAndFree');
   const btnCloseReceipt = document.getElementById('btnCloseReceipt');
+
+  // ==========================================================================
+  // Sticky Header Offset Calculation (Responsive)
+  // ==========================================================================
+
+  function updateHeaderOffsetVar() {
+    if (appHeader && appHeader.offsetHeight > 0) {
+      document.documentElement.style.setProperty('--header-offset', appHeader.offsetHeight + 'px');
+    }
+  }
+  window.addEventListener('resize', updateHeaderOffsetVar);
 
   // ==========================================================================
   // Audio, Haptic & Format Utilities
@@ -168,12 +186,12 @@
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+      gain.gain.setValueAtTime(0.07, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.045);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start();
-      osc.stop(audioCtx.currentTime + 0.05);
+      osc.stop(audioCtx.currentTime + 0.045);
     } catch (e) {}
   }
 
@@ -187,37 +205,62 @@
       const gain = audioCtx.createGain();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(140, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.11, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.16);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start();
-      osc.stop(audioCtx.currentTime + 0.18);
+      osc.stop(audioCtx.currentTime + 0.16);
     } catch (e) {}
   }
 
-  function vibrate(ms = 35) {
-    if (navigator.vibrate) navigator.vibrate(ms);
+  function vibrate(ms = 25) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(ms);
+    } catch (_) {}
   }
 
   function formatCOP(num) {
     return '$' + Number(num || 0).toLocaleString('es-CO');
   }
 
+  function generateOpId() {
+    return 'op-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function saveStateProof(token) {
+    if (token && typeof token === 'string') {
+      stateProof = token;
+      try { localStorage.setItem(STATE_PROOF_KEY, token); } catch (_) {}
+    }
+  }
+
+  let activeToasts = [];
   function showToast(message) {
     const container = document.getElementById('toastContainer');
     if (!container) return;
+
+    // Limitar máximo 3 toasts visibles para no saturar pantallas móviles
+    while (activeToasts.length >= 3) {
+      const oldest = activeToasts.shift();
+      if (oldest && oldest.parentNode) oldest.remove();
+    }
+
     const toast = document.createElement('div');
     toast.className = 'toast';
     toast.innerHTML = message;
     container.appendChild(toast);
+    activeToasts.push(toast);
 
     setTimeout(() => {
       toast.style.opacity = '0';
       toast.style.transform = 'translateY(10px)';
-      toast.style.transition = 'all 0.3s ease';
-      setTimeout(() => toast.remove(), 300);
-    }, 2900);
+      toast.style.transition = 'all 0.25s ease';
+      setTimeout(() => {
+        activeToasts = activeToasts.filter(t => t !== toast);
+        if (toast.parentNode) toast.remove();
+      }, 260);
+    }, 2200);
   }
 
   function escapeHtml(str) {
@@ -247,36 +290,87 @@
   }
 
   function enqueueMutation(taskFn) {
-    const next = mutationChain.then(taskFn, taskFn);
+    pendingMutationsCount += 1;
+    const run = async () => {
+      try {
+        await taskFn();
+      } finally {
+        pendingMutationsCount = Math.max(0, pendingMutationsCount - 1);
+      }
+    };
+    const next = mutationChain.then(run, run);
     mutationChain = next.catch(() => {});
     return next;
   }
 
   // ==========================================================================
-  // Authenticated HTTP Helper & 1-Day Session Management
+  // Authenticated HTTP Helper con Timeout y Reintento Idempotente
   // ==========================================================================
 
-  async function authFetch(url, options = {}) {
+  async function authFetch(url, options = {}, timeoutMs = 9000) {
     const headers = Object.assign({}, options.headers || {});
     if (authToken) {
       headers['Authorization'] = `Bearer ${authToken}`;
     }
-    const response = await fetch(url, {
-      ...options,
-      headers,
-      cache: 'no-store'
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers,
+        cache: 'no-store',
+        signal: controller.signal
+      });
+
+      if (response.status === 401) {
+        let body = null;
+        try { body = await response.clone().json(); } catch (_) {}
+        if (body && body.code === 'AUTH_REQUIRED') {
+          handleSessionExpired('Tu sesión de 1 día expiró. Inicia sesión nuevamente.');
+        }
+      }
+
+      return response;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Ejecuta una petición POST mutadora con 1 reintento automático seguro usando el mismo opId
+  async function authMutateWithRetry(url, payloadObj) {
+    const bodyStr = JSON.stringify({
+      ...payloadObj,
+      stateProof: stateProof || undefined
     });
 
-    if (response.status === 401) {
-      let body = null;
-      try { body = await response.clone().json(); } catch (_) {}
-      // Si el error viene de una validación de PIN secundaria (no sesión expirada), no desloguear
-      if (body && body.code === 'AUTH_REQUIRED') {
-        handleSessionExpired('Tu sesión expiró. Inicia sesión nuevamente.');
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await authFetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr
+        }, 9000);
+        const data = await res.json().catch(() => ({}));
+        if (data && data.stateToken) {
+          saveStateProof(data.stateToken);
+        }
+        // Si fue error 502/503/504 temporal en primer intento, reintentar una vez
+        if (!res.ok && res.status >= 502 && attempt === 0) {
+          await new Promise(r => setTimeout(r, 450));
+          continue;
+        }
+        return { ok: res.ok, status: res.status, data };
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise(r => setTimeout(r, 450));
+        }
       }
     }
-
-    return response;
+    throw lastErr || new Error('Network error');
   }
 
   function readCookie(name) {
@@ -315,16 +409,30 @@
       localStorage.removeItem(USER_CACHE_KEY);
     } catch (_) {}
     document.cookie = 'caporal_session=; Max-Age=0; Path=/; SameSite=Lax';
-    if (socket) {
-      try { socket.disconnect(); } catch (_) {}
-      socket = null;
-    }
+    stopRealtimeSync();
   }
 
   function closeAllModals() {
     [checkoutModal, userProfileModal, salesModal, outOfStockModal, backupPanelModal, resetAllConfirmModal]
       .forEach(m => { if (m) m.classList.remove('open'); });
   }
+
+  // Cerrar modales al tocar el fondo oscuro o presionar Escape
+  [checkoutModal, userProfileModal, salesModal, outOfStockModal, backupPanelModal, resetAllConfirmModal]
+    .forEach(modal => {
+      if (!modal) return;
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+          modal.classList.remove('open');
+        }
+      });
+    });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeAllModals();
+    }
+  });
 
   function showLoginScreen(errorText = '') {
     closeAllModals();
@@ -349,6 +457,7 @@
     try {
       const res = await fetch('/api/auth/users', { cache: 'no-store' });
       const data = await res.json();
+      if (data.realtimeMode) realtimeMode = data.realtimeMode;
       users = data.users || [];
       if (!selectedLoginUserId && users.length > 0) {
         const lastSavedId = localStorage.getItem('caporal_user_id');
@@ -357,7 +466,11 @@
       }
       renderLoginUsersList();
     } catch (err) {
-      loginUsersList.innerHTML = '<div class="text-center text-rose text-sm p-3">No se pudo conectar con el servidor. Recarga la página.</div>';
+      loginUsersList.innerHTML = '<div class="text-center text-rose text-sm p-3">No se pudo conectar con el servidor. Toca para reintentar.</div>';
+      loginUsersList.onclick = () => {
+        loginUsersList.onclick = null;
+        loadLoginUsers();
+      };
     }
   }
 
@@ -432,11 +545,10 @@
         loginErrorMsg.style.display = 'block';
         loginPinInput.value = '';
         loginPinInput.focus();
-        btnLoginSubmit.disabled = false;
-        btnLoginSubmit.textContent = '🔐 Ingresar al Sistema';
         return;
       }
 
+      if (data.realtimeMode) realtimeMode = data.realtimeMode;
       playBeep(720);
       vibrate(30);
       saveAuthSession(data.token, data.expiresAt, data.user);
@@ -453,9 +565,10 @@
   async function enterAuthenticatedApp() {
     loginScreen.style.display = 'none';
     appContainer.style.display = 'flex';
+    updateHeaderOffsetVar();
     setupCurrentUserUI();
-    connectAuthenticatedSocket();
-    await syncStateFromServer();
+    await syncStateFromServer(true);
+    startRealtimeSync();
   }
 
   async function bootstrapAuth() {
@@ -481,24 +594,22 @@
 
         if (res.ok) {
           const data = await res.json();
+          if (data.realtimeMode) realtimeMode = data.realtimeMode;
           if (data.authenticated && data.user) {
             saveAuthSession(savedToken, data.expiresAt, data.user);
             await enterAuthenticatedApp();
             return;
           }
         } else if (res.status === 401) {
-          // Solo cerrar sesión si el servidor rechaza explícitamente el token por vencido/inválido
           clearAuthSession();
           showLoginScreen();
           return;
         } else if (cachedUser) {
-          // Si el servidor está despertando (502/503/504), NO pedir la clave de nuevo
           currentUser = cachedUser;
           await enterAuthenticatedApp();
           return;
         }
       } catch (err) {
-        console.warn('Error temporal validando sesión (se mantiene sesión guardada):', err);
         if (cachedUser) {
           currentUser = cachedUser;
           await enterAuthenticatedApp();
@@ -511,7 +622,6 @@
     showLoginScreen();
   }
 
-  // Verificar expiración de sesión cada minuto
   setInterval(() => {
     if (authToken && sessionExpiresAt && Date.now() >= sessionExpiresAt) {
       handleSessionExpired('Tu sesión de 1 día ha finalizado. Inicia sesión nuevamente.');
@@ -519,29 +629,64 @@
   }, 60 * 1000);
 
   // ==========================================================================
-  // Socket.IO Autenticado & Sincronización Persistente
+  // Sincronización en Tiempo Real (Socket.IO + Polling Ligero para Serverless)
   // ==========================================================================
 
-  function connectAuthenticatedSocket() {
+  function stopRealtimeSync() {
     if (socket) {
       try { socket.disconnect(); } catch (_) {}
       socket = null;
+    }
+    if (pollIntervalId) {
+      clearInterval(pollIntervalId);
+      pollIntervalId = null;
+    }
+  }
+
+  function startPollingFallback(intervalMs = 4000) {
+    if (pollIntervalId) clearInterval(pollIntervalId);
+    pollIntervalId = setInterval(() => {
+      if (document.visibilityState === 'visible' && authToken && pendingMutationsCount === 0) {
+        syncStateFromServer(false);
+      }
+    }, intervalMs);
+  }
+
+  function startRealtimeSync() {
+    stopRealtimeSync();
+
+    // En plataformas serverless (ej. Vercel), usar polling limpio para no saturar conexiones con /socket.io/
+    if (realtimeMode === 'poll' || typeof io === 'undefined') {
+      startPollingFallback(3800);
+      return;
     }
 
     socket = io({
       auth: (cb) => cb({ token: authToken }),
       reconnection: true,
-      reconnectionDelay: 1000,
+      reconnectionAttempts: 4,
+      reconnectionDelay: 1500,
       reconnectionDelayMax: 5000
     });
 
+    // Respaldo de sincronización periódica suave
+    startPollingFallback(12000);
+
     socket.on('connect', () => {
-      syncStateFromServer();
+      if (pendingMutationsCount === 0) {
+        syncStateFromServer(false);
+      }
+    });
+
+    socket.on('reconnect_failed', () => {
+      // Si el servidor no soporta WebSockets persistentes, pasar a polling ligero sin bloquear la red
+      try { socket.disconnect(); } catch (_) {}
+      socket = null;
+      startPollingFallback(4000);
     });
 
     socket.on('connect_error', async (err) => {
       if (err && err.message === 'AUTH_REQUIRED' && authToken) {
-        // Verificar por HTTP si realmente expiró antes de sacar al usuario
         try {
           const res = await fetch('/api/auth/me', {
             headers: { 'Authorization': `Bearer ${authToken}` },
@@ -550,9 +695,7 @@
           if (res.status === 401) {
             handleSessionExpired('Tu sesión de 1 día expiró. Por favor vuelve a ingresar.');
           }
-        } catch (_) {
-          // Error temporal de red: no cerrar la sesión del dispositivo
-        }
+        } catch (_) {}
       }
     });
 
@@ -561,7 +704,9 @@
     });
 
     socket.on('init-state', (data) => {
-      applyFullState(data);
+      if (pendingMutationsCount === 0) {
+        applyFullState(data);
+      }
     });
 
     socket.on('phase-changed', (data) => {
@@ -572,7 +717,9 @@
     });
 
     socket.on('table-updated', (updatedTable) => {
-      applyUpdatedTable(updatedTable);
+      if (pendingMutationsCount === 0) {
+        applyUpdatedTable(updatedTable);
+      }
     });
 
     socket.on('out-of-stock-changed', (data) => {
@@ -590,7 +737,7 @@
     });
 
     socket.on('bill-closed', (data) => {
-      if (data && data.table) {
+      if (data && data.table && pendingMutationsCount === 0) {
         applyUpdatedTable(data.table);
       }
       if (data && data.sale) {
@@ -615,12 +762,7 @@
         tables = data.tables;
         renderTablesView();
         if (activeTableId) {
-          activeTableId = null;
-          viewOrderDetail.style.display = 'none';
-          viewTables.style.display = 'block';
-          btnHeaderBack.style.display = 'none';
-          headerOwnerBadge.style.display = 'none';
-          headerTableTitle.textContent = 'Comandas en vivo';
+          exitActiveTableToGrid();
         }
         if (salesModal && salesModal.classList.contains('open')) {
           openSalesModal();
@@ -639,20 +781,43 @@
     });
   }
 
-  async function syncStateFromServer() {
-    if (!authToken) return;
+  let isSyncingState = false;
+  async function syncStateFromServer(forceReconcile = false) {
+    if (!authToken || isSyncingState) return;
+    if (!forceReconcile && pendingMutationsCount > 0) return;
+
+    isSyncingState = true;
     try {
-      const res = await authFetch('/api/state');
+      let res;
+      if (stateProof) {
+        res = await authFetch('/api/state/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stateProof })
+        });
+      } else {
+        res = await authFetch('/api/state');
+      }
       if (!res.ok) return;
       const data = await res.json();
-      applyFullState(data);
+      if (pendingMutationsCount === 0) {
+        applyFullState(data);
+      }
     } catch (err) {
-      console.error('Error sincronizando estado:', err);
+      // Silencioso en background para no interrumpir al mesero
+    } finally {
+      isSyncingState = false;
     }
   }
 
   function applyFullState(data) {
     if (!data) return;
+    if (data.realtimeMode) realtimeMode = data.realtimeMode;
+    if (data.stateToken) saveStateProof(data.stateToken);
+
+    const prevPhase = currentPhase;
+    const menuWasEmpty = !menu.almuerzo.length && !menu.desayuno.length;
+
     if (Array.isArray(data.tables)) tables = data.tables;
     if (data.menu) menu = data.menu;
     if (Array.isArray(data.users)) users = data.users;
@@ -663,7 +828,9 @@
     if (typeof data.backupCount === 'number') backupCount = data.backupCount;
 
     setupCurrentUserUI();
-    applyPhaseTheme(currentPhase);
+    if (prevPhase !== currentPhase || menuWasEmpty) {
+      applyPhaseTheme(currentPhase, prevPhase !== currentPhase);
+    }
     updateOutOfStockCountBadge();
     updateBackupBadge();
     renderTablesView();
@@ -684,27 +851,27 @@
     renderTablesView();
     if (activeTableId === updatedTable.id) {
       renderActiveTableOrder();
+      updateCatalogQuantitiesInPlace();
     }
     if (checkoutModal.classList.contains('open') && currentReceiptTableId === updatedTable.id) {
       updateReceiptCalculations();
     }
   }
 
-  // Resincronizar cuando el celular despierta o vuelve a la pestaña
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && authToken) {
       if (sessionExpiresAt && Date.now() >= sessionExpiresAt) {
         handleSessionExpired('Tu sesión de 24 horas venció. Inicia sesión nuevamente.');
         return;
       }
-      syncStateFromServer();
+      syncStateFromServer(false);
     }
   });
 
   window.addEventListener('online', () => {
     if (authToken) {
       showToast('🌐 Conexión restablecida. Sincronizando pedidos...');
-      syncStateFromServer();
+      syncStateFromServer(true);
     }
   });
 
@@ -744,6 +911,7 @@
       userNameHeader.textContent = currentUser.name;
     }
     updateAdminControls();
+    updateHeaderOffsetVar();
   }
 
   function formatRemainingSession() {
@@ -771,10 +939,10 @@
       return `
         <div class="user-choice-card ${isActive ? 'active' : ''}" data-id="${u.id}">
           <div class="user-choice-left">
-            <span class="user-avatar-badge" style="background-color: ${color}; color: #0b0f19; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; font-size: 0.95rem;">
+            <span class="user-avatar-badge" style="background-color: ${color}; color: #0b0f19; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; font-size: 0.95rem; flex-shrink: 0;">
               ${initial}
             </span>
-            <div>
+            <div class="min-w-0">
               <div class="user-choice-name">${escapeHtml(u.name)}</div>
             </div>
           </div>
@@ -815,7 +983,6 @@
     switchUserError.style.display = 'none';
 
     try {
-      // Cerrar sesión anterior en el servidor de forma limpia
       const oldToken = authToken;
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -842,11 +1009,15 @@
         }).catch(() => {});
       }
 
+      if (data.realtimeMode) realtimeMode = data.realtimeMode;
       saveAuthSession(data.token, data.expiresAt, data.user);
       userProfileModal.classList.remove('open');
       setupCurrentUserUI();
-      connectAuthenticatedSocket();
-      await syncStateFromServer();
+      await syncStateFromServer(true);
+      startRealtimeSync();
+      if (activeTableId) {
+        renderActiveTableOrder();
+      }
       playBeep(700);
       showToast(`👤 Sesión cambiada a: ${escapeHtml(currentUser.name)}`);
     } catch (err) {
@@ -892,11 +1063,13 @@
   // Phase System (Desayuno vs Almuerzo)
   // ==========================================================================
 
-  function applyPhaseTheme(phase) {
-    activeCategory = 'ALL';
-    searchQuery = '';
-    if (menuSearchInput) menuSearchInput.value = '';
-    if (btnClearMenuSearch) btnClearMenuSearch.style.display = 'none';
+  function applyPhaseTheme(phase, resetFilters = true) {
+    if (resetFilters) {
+      activeCategory = 'ALL';
+      searchQuery = '';
+      if (menuSearchInput) menuSearchInput.value = '';
+      if (btnClearMenuSearch) btnClearMenuSearch.style.display = 'none';
+    }
 
     if (phase === 'desayuno') {
       bodyEl.className = 'phase-desayuno';
@@ -914,26 +1087,23 @@
   }
 
   btnPhaseToggle.addEventListener('click', () => {
-    vibrate(30);
+    vibrate(25);
     playBeep(650);
     const target = (currentPhase === 'desayuno') ? 'almuerzo' : 'desayuno';
+    // Optimistic phase switch
+    currentPhase = target;
+    applyPhaseTheme(currentPhase, true);
+    renderMenuCatalog();
     switchPhase(target);
   });
 
   async function switchPhase(phase) {
     try {
-      const res = await authFetch('/api/phase', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phase })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.currentPhase) {
-          currentPhase = data.currentPhase;
-          applyPhaseTheme(currentPhase);
-          renderMenuCatalog();
-        }
+      const { ok, data } = await authMutateWithRetry('/api/phase', { phase });
+      if (ok && data.currentPhase && data.currentPhase !== currentPhase) {
+        currentPhase = data.currentPhase;
+        applyPhaseTheme(currentPhase, true);
+        renderMenuCatalog();
       }
     } catch (err) {
       console.error(err);
@@ -961,7 +1131,7 @@
   });
 
   // ==========================================================================
-  // VIEW 1: RENDER TABLES (Mesero a Cargo en esquina superior derecha de tarjeta)
+  // VIEW 1: RENDER TABLES
   // ==========================================================================
 
   function renderTablesView() {
@@ -980,7 +1150,7 @@
 
     tablesGrid.innerHTML = currentSalonTables.map(t => {
       const isBusy = t.status === 'busy' && t.order && t.order.length > 0;
-      const totalAmount = t.total || 0;
+      const totalAmount = (t.order || []).reduce((s, it) => s + (Number(it.price) * Number(it.qty)), 0);
       const itemCount = t.order ? t.order.reduce((s, it) => s + it.qty, 0) : 0;
       const waiter = t.mesero ? escapeHtml(t.mesero) : 'Sin asignar';
       const waiterColor = t.meseroColor || getUserColor(t.meseroId || t.mesero);
@@ -1000,7 +1170,7 @@
             ${isBusy ? `
               <span class="table-card-owner-badge" title="Mesero a cargo: ${waiter}">
                 <span class="table-card-owner-dot" style="background-color: ${waiterColor};"></span>
-                <span>A cargo: ${waiter}</span>
+                <span class="truncate-text">A cargo: ${waiter}</span>
               </span>
             ` : ''}
           </div>
@@ -1056,11 +1226,11 @@
   }
 
   // ==========================================================================
-  // VIEW 2: ACTIVE TABLE ORDER DETAIL & COLLABORATION ATTRIBUTION
+  // VIEW 2: ACTIVE TABLE ORDER DETAIL & OPTIMISTIC UPDATES
   // ==========================================================================
 
   function openTableOrder(tableId) {
-    vibrate(30);
+    vibrate(25);
     playBeep(600);
     activeTableId = tableId;
     activeCategory = 'ALL';
@@ -1071,68 +1241,95 @@
     viewTables.style.display = 'none';
     viewOrderDetail.style.display = 'block';
     btnHeaderBack.style.display = 'flex';
+    if (headerOwnerBadge) headerOwnerBadge.style.display = 'none';
 
+    updateHeaderOffsetVar();
     renderActiveTableOrder();
     renderMenuCatalog();
-    syncStateFromServer();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    if (pendingMutationsCount === 0) {
+      syncStateFromServer(false);
+    }
   }
 
-  btnHeaderBack.addEventListener('click', () => {
-    vibrate(20);
+  function exitActiveTableToGrid() {
     activeTableId = null;
     viewOrderDetail.style.display = 'none';
     viewTables.style.display = 'block';
     btnHeaderBack.style.display = 'none';
-    headerOwnerBadge.style.display = 'none';
+    if (headerOwnerBadge) headerOwnerBadge.style.display = 'none';
     headerTableTitle.textContent = 'Comandas en vivo';
     renderTablesView();
-    syncStateFromServer();
+  }
+
+  btnHeaderBack.addEventListener('click', () => {
+    vibrate(20);
+    exitActiveTableToGrid();
+    if (pendingMutationsCount === 0) {
+      syncStateFromServer(false);
+    }
   });
+
+  function recalculateLocalTableTotals(table) {
+    const items = table.order || [];
+    const sum = items.reduce((s, it) => s + (Number(it.price) * Number(it.qty)), 0);
+    table.subtotal = sum;
+    table.total = sum;
+  }
 
   function renderActiveTableOrder() {
     const table = tables.find(t => t.id === activeTableId);
     if (!table) return;
 
+    recalculateLocalTableTotals(table);
+
     const items = table.order || [];
-    const hasOwner = Boolean(table.mesero && items.length > 0);
-    const ownerName = hasOwner ? table.mesero : 'Sin asignar';
-    const ownerColor = hasOwner ? (table.meseroColor || getUserColor(table.meseroId || table.mesero)) : '#64748b';
-    const isHelpingOtherWaiter = Boolean(hasOwner && currentUser && table.mesero !== currentUser.name);
+    const hasProducts = items.length > 0;
+    const ownerName = (hasProducts && table.mesero) ? table.mesero : null;
+    const ownerColor = ownerName ? (table.meseroColor || getUserColor(table.meseroId || ownerName)) : '#64748b';
+    const isHelpingOtherWaiter = Boolean(ownerName && currentUser && ownerName !== currentUser.name);
 
     headerTableTitle.textContent = `${table.name} (${table.salon === 'grande' ? 'S. Grande' : 'S. Pequeño'})`;
     orderViewTableName.textContent = table.name;
     orderViewSalonBadge.textContent = table.salon === 'grande' ? '🏛️ Salón Grande' : '🏡 Salón Pequeño';
     orderViewTotal.textContent = formatCOP(table.total || 0);
 
-    // Mesero a cargo en esquina superior derecha (Header + Barra de Mesa)
-    orderViewMesero.textContent = ownerName;
-    orderViewOwnerAvatar.textContent = hasOwner ? ownerName.charAt(0).toUpperCase() : '?';
-    orderViewOwnerAvatar.style.backgroundColor = ownerColor;
+    // Mesero a cargo (asignado automáticamente al quien mete el primer producto mientras esté activa)
+    if (ownerName) {
+      orderViewMesero.textContent = ownerName;
+      orderViewOwnerAvatar.textContent = ownerName.charAt(0).toUpperCase();
+      orderViewOwnerAvatar.style.backgroundColor = ownerColor;
+      if (orderViewOwnerPill) orderViewOwnerPill.classList.add('has-owner');
+    } else {
+      orderViewMesero.textContent = 'Sin asignar (libre)';
+      orderViewOwnerAvatar.textContent = '○';
+      orderViewOwnerAvatar.style.backgroundColor = '#475569';
+      if (orderViewOwnerPill) orderViewOwnerPill.classList.remove('has-owner');
+    }
     orderViewHelperNote.style.display = isHelpingOtherWaiter ? 'inline-flex' : 'none';
 
-    if (headerOwnerBadge) {
-      headerOwnerBadge.style.display = 'inline-flex';
-      headerOwnerName.textContent = ownerName;
-      headerOwnerDot.style.backgroundColor = ownerColor;
+    // Habilitar/atenuar botón de Sacar Cuenta según si hay productos
+    if (btnCheckoutTable) {
+      btnCheckoutTable.classList.toggle('is-empty', !hasProducts);
     }
 
     const totalQty = items.reduce((s, it) => s + it.qty, 0);
-    orderItemsCount.textContent = `${totalQty} productos`;
+    orderItemsCount.textContent = `${totalQty} ${totalQty === 1 ? 'producto' : 'productos'}`;
 
-    if (items.length === 0) {
+    if (!hasProducts) {
       orderItemsList.innerHTML = `
         <div class="text-center text-muted p-3">
-          🍽️ Esta mesa no tiene productos todavía.<br>
-          <span class="text-xs">Al agregar el primer plato quedarás a cargo de esta mesa.</span>
+          🍽️ Esta mesa está libre y no tiene productos todavía.<br>
+          <span class="text-xs">El mesero que agregue el primer producto quedará asignado <strong>A cargo</strong> hasta cerrar la cuenta.</span>
         </div>
       `;
     } else {
       orderItemsList.innerHTML = items.map(item => {
         const lineKey = item.lineId || item.id;
-        const addedBy = item.addedBy || ownerName;
+        const addedBy = item.addedBy || ownerName || 'Mesero';
         const addedColor = item.addedByColor || getUserColor(item.addedById || addedBy);
-        const isHelperItem = hasOwner && addedBy && addedBy !== table.mesero;
+        const isHelperItem = Boolean(ownerName && addedBy && addedBy !== ownerName);
 
         return `
           <div class="order-item-row" data-line-id="${escapeHtml(lineKey)}" data-id="${escapeHtml(item.id)}">
@@ -1150,9 +1347,9 @@
             </div>
 
             <div class="qty-control-box">
-              <button class="qty-btn minus btn-order-minus" data-line-id="${escapeHtml(lineKey)}" data-id="${escapeHtml(item.id)}">−</button>
+              <button type="button" class="qty-btn minus btn-order-minus" data-line-id="${escapeHtml(lineKey)}" data-id="${escapeHtml(item.id)}" aria-label="Restar 1">−</button>
               <span class="qty-val">${item.qty}</span>
-              <button class="qty-btn plus btn-order-plus" data-line-id="${escapeHtml(lineKey)}" data-id="${escapeHtml(item.id)}">+</button>
+              <button type="button" class="qty-btn plus btn-order-plus" data-line-id="${escapeHtml(lineKey)}" data-id="${escapeHtml(item.id)}" aria-label="Sumar 1">+</button>
             </div>
 
             <div class="order-item-subtotal">
@@ -1164,7 +1361,7 @@
 
       orderItemsList.querySelectorAll('.btn-order-plus').forEach(btn => {
         btn.addEventListener('click', () => {
-          vibrate(20);
+          vibrate(18);
           playBeep(650);
           const lineId = btn.getAttribute('data-line-id');
           const itemId = btn.getAttribute('data-id');
@@ -1174,7 +1371,7 @@
 
       orderItemsList.querySelectorAll('.btn-order-minus').forEach(btn => {
         btn.addEventListener('click', () => {
-          vibrate(20);
+          vibrate(18);
           playBeep(450);
           const lineId = btn.getAttribute('data-line-id');
           const itemId = btn.getAttribute('data-id');
@@ -1187,43 +1384,102 @@
   function updateItemQty(lineId, itemId, delta) {
     if (!activeTableId) return;
     const targetTableId = activeTableId;
+    const table = tables.find(t => t.id === targetTableId);
+    if (!table || !table.order) return;
 
+    // 1. Actualización OPTIMISTA instantánea (0ms de espera visual)
+    let idx = lineId ? table.order.findIndex(it => it.lineId === lineId) : -1;
+    if (idx === -1 && itemId) {
+      idx = table.order.findIndex(it => it.id === itemId);
+    }
+    if (idx === -1) return;
+
+    table.order[idx].qty += delta;
+    if (table.order[idx].qty <= 0) {
+      table.order.splice(idx, 1);
+    }
+    if (table.order.length === 0) {
+      table.status = 'free';
+      table.mesero = null;
+      table.meseroId = null;
+      table.meseroColor = null;
+      table.openedAt = null;
+    }
+    recalculateLocalTableTotals(table);
+    renderActiveTableOrder();
+    updateCatalogQuantitiesInPlace();
+    renderTablesView();
+
+    // 2. Sincronización idempotente en segundo plano
+    const opId = generateOpId();
     enqueueMutation(async () => {
       try {
-        const res = await authFetch(`/api/tables/${targetTableId}/item-qty`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lineId, itemId, delta })
+        const { ok, data } = await authMutateWithRetry(`/api/tables/${targetTableId}/item-qty`, {
+          lineId,
+          itemId,
+          delta,
+          opId
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+        if (!ok || !data.success) {
           playBuzz();
           showToast(`❌ ${escapeHtml((data && data.error) || 'No se pudo actualizar la cantidad')}`);
+          await syncStateFromServer(true);
           return;
         }
-        if (data.table) {
+        if (data.table && pendingMutationsCount <= 1) {
           applyUpdatedTable(data.table);
         }
       } catch (err) {
         console.error(err);
-        showToast('❌ Error de conexión al modificar el pedido.');
+        playBuzz();
+        showToast('❌ Error de red al actualizar cantidad. Verificando estado...');
+        await syncStateFromServer(true);
       }
     });
   }
 
   // ==========================================================================
-  // MENU CATALOG (With Out-of-Stock handling)
+  // MENU CATALOG (Con Contador "En mesa" + UI Optimista Anti-Duplicados)
   // ==========================================================================
+
+  function getQtyInActiveTable(itemId) {
+    if (!activeTableId) return 0;
+    const table = tables.find(t => t.id === activeTableId);
+    if (!table || !Array.isArray(table.order)) return 0;
+    return table.order
+      .filter(it => it.id === itemId)
+      .reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
+  }
+
+  // Actualiza solo los contadores "En mesa: X" sin reconstruir todo el DOM del menú
+  function updateCatalogQuantitiesInPlace() {
+    if (!menuItemsGrid) return;
+    menuItemsGrid.querySelectorAll('.product-add-card').forEach(card => {
+      const id = card.getAttribute('data-id');
+      const qty = getQtyInActiveTable(id);
+      const badge = card.querySelector('.product-in-table-badge');
+      if (badge) {
+        if (qty > 0) {
+          badge.textContent = `En mesa: ${qty}`;
+          badge.style.display = 'inline-flex';
+          card.classList.add('in-current-order');
+        } else {
+          badge.style.display = 'none';
+          card.classList.remove('in-current-order');
+        }
+      }
+    });
+  }
 
   function renderMenuCatalog() {
     const activeMenuCategoryList = menu[currentPhase] || [];
     const allCount = activeMenuCategoryList.reduce((acc, cat) => acc + cat.items.length, 0);
 
-    let pillsHTML = `<button class="cat-tab ${activeCategory === 'ALL' ? 'active' : ''}" data-cat-idx="-1">Todos (${allCount})</button>`;
+    let pillsHTML = `<button type="button" class="cat-tab ${activeCategory === 'ALL' ? 'active' : ''}" data-cat-idx="-1">Todos (${allCount})</button>`;
     activeMenuCategoryList.forEach((cat, idx) => {
       const isSelected = (activeCategory === cat.category);
       pillsHTML += `
-        <button class="cat-tab ${isSelected ? 'active' : ''}" data-cat-idx="${idx}">
+        <button type="button" class="cat-tab ${isSelected ? 'active' : ''}" data-cat-idx="${idx}">
           ${escapeHtml(cat.category)} (${cat.items.length})
         </button>
       `;
@@ -1262,7 +1518,7 @@
       menuItemsGrid.innerHTML = `
         <div class="empty-catalog-box">
           <span class="empty-catalog-icon">🍽️</span>
-          <p class="empty-catalog-text">No hay platos disponibles en esta categoría.</p>
+          <p class="empty-catalog-text">No hay platos disponibles en esta búsqueda.</p>
         </div>
       `;
       return;
@@ -1270,14 +1526,18 @@
 
     menuItemsGrid.innerHTML = filteredItems.map(item => {
       const isSoldOut = outOfStock.includes(item.id);
+      const qtyInTable = getQtyInActiveTable(item.id);
       return `
-        <div class="product-add-card ${isSoldOut ? 'out-of-stock' : ''}" data-id="${item.id}" data-soldout="${isSoldOut}">
+        <div class="product-add-card ${isSoldOut ? 'out-of-stock' : ''} ${qtyInTable > 0 ? 'in-current-order' : ''}" data-id="${item.id}" data-soldout="${isSoldOut}">
           <div class="product-add-info">
-            <div class="product-add-title">${escapeHtml(item.name)}</div>
+            <div class="product-title-row">
+              <div class="product-add-title">${escapeHtml(item.name)}</div>
+              <span class="product-in-table-badge" style="display: ${qtyInTable > 0 ? 'inline-flex' : 'none'};">En mesa: ${qtyInTable}</span>
+            </div>
             ${item.desc ? `<div class="product-add-desc">${escapeHtml(item.desc)}</div>` : ''}
             <div class="product-add-price">${formatCOP(item.price)}</div>
           </div>
-          <button class="btn-add-item btn-tap-add-catalog" data-id="${item.id}" data-name="${escapeHtml(item.name)}" data-price="${item.price}" data-soldout="${isSoldOut}">
+          <button type="button" class="btn-add-item btn-tap-add-catalog" data-id="${item.id}" data-name="${escapeHtml(item.name)}" data-price="${item.price}" data-soldout="${isSoldOut}">
             ${isSoldOut ? '🚫 Agotado' : '+ Agregar'}
           </button>
         </div>
@@ -1292,14 +1552,14 @@
 
         if (isSoldOut) {
           playBuzz();
-          vibrate(70);
+          vibrate(60);
           showToast(`⚠️ ¡SE ACABÓ! "${escapeHtml(name)}" está agotado y no se puede pedir.`);
           return;
         }
 
         if (!e.target.closest('.btn-add-item')) {
           const btn = card.querySelector('.btn-tap-add-catalog');
-          if (btn) btn.click();
+          if (btn) handleCatalogAddTap(btn);
         }
       });
     });
@@ -1307,68 +1567,131 @@
     menuItemsGrid.querySelectorAll('.btn-tap-add-catalog').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isSoldOut = btn.getAttribute('data-soldout') === 'true';
-        const name = btn.getAttribute('data-name');
-
-        if (isSoldOut) {
-          playBuzz();
-          vibrate(70);
-          showToast(`⚠️ ¡SE ACABÓ! "${escapeHtml(name)}" está agotado y no se puede pedir.`);
-          return;
-        }
-
-        vibrate(30);
-        playBeep(620);
-        const item = {
-          id: btn.getAttribute('data-id'),
-          name: name,
-          price: Number(btn.getAttribute('data-price'))
-        };
-        addItemToActiveTable(item);
+        handleCatalogAddTap(btn);
       });
     });
   }
 
-  function addItemToActiveTable(item) {
-    if (!activeTableId) return;
-    const targetTableId = activeTableId;
+  function handleCatalogAddTap(btn) {
+    const isSoldOut = btn.getAttribute('data-soldout') === 'true';
+    const id = btn.getAttribute('data-id');
+    const name = btn.getAttribute('data-name');
+    const price = Number(btn.getAttribute('data-price'));
 
-    if (outOfStock.includes(item.id)) {
+    if (isSoldOut || outOfStock.includes(id)) {
       playBuzz();
-      vibrate(70);
-      showToast(`⚠️ ¡SE ACABÓ! "${escapeHtml(item.name)}" está agotado.`);
+      vibrate(60);
+      showToast(`⚠️ ¡SE ACABÓ! "${escapeHtml(name)}" está agotado y no se puede pedir.`);
       return;
     }
 
+    // Protección contra doble rebote táctil accidental (< 220ms en el mismo botón)
+    const now = Date.now();
+    const lastTap = lastAddTapByItem.get(id) || 0;
+    if (now - lastTap < 220) {
+      return;
+    }
+    lastAddTapByItem.set(id, now);
+
+    // Confirmación visual instantánea en el propio botón
+    btn.classList.add('just-added');
+    const originalLabel = btn.textContent;
+    btn.textContent = '✓ +1';
+    setTimeout(() => {
+      btn.classList.remove('just-added');
+      if (btn.getAttribute('data-soldout') !== 'true') {
+        btn.textContent = '+ Agregar';
+      } else {
+        btn.textContent = originalLabel;
+      }
+    }, 450);
+
+    vibrate(22);
+    playBeep(620);
+
+    addItemToActiveTable({ id, name, price });
+  }
+
+  function addItemToActiveTable(item) {
+    if (!activeTableId || !currentUser) return;
+    const targetTableId = activeTableId;
+    const table = tables.find(t => t.id === targetTableId);
+    if (!table) return;
+
+    // 1. Actualización OPTIMISTA INMEDIATA (el mesero ve el producto y quién queda A cargo al instante)
+    if (!Array.isArray(table.order)) table.order = [];
+    const wasTableEmpty = table.order.length === 0 || table.status !== 'busy';
+    const waiterName = currentUser.name;
+    const waiterId = currentUser.id;
+    const waiterColor = currentUser.color || '#f59e0b';
+    const lineId = `${item.id}__${waiterId}`;
+
+    const existingLine = table.order.find(it =>
+      it.lineId === lineId ||
+      (it.id === item.id && (it.addedById ? it.addedById === waiterId : it.addedBy === waiterName))
+    );
+
+    if (existingLine) {
+      existingLine.qty += 1;
+    } else {
+      table.order.push({
+        lineId,
+        id: item.id,
+        name: item.name,
+        price: Number(item.price),
+        qty: 1,
+        notes: '',
+        addedBy: waiterName,
+        addedById: waiterId,
+        addedByColor: waiterColor,
+        addedAt: new Date().toISOString()
+      });
+    }
+
+    // Asignar automáticamente A CARGO al mesero que metió el primer producto
+    table.status = 'busy';
+    if (wasTableEmpty || !table.openedAt) {
+      table.openedAt = new Date().toISOString();
+    }
+    if (wasTableEmpty || !table.mesero) {
+      table.mesero = waiterName;
+      table.meseroId = waiterId;
+      table.meseroColor = waiterColor;
+    }
+
+    recalculateLocalTableTotals(table);
+    renderActiveTableOrder();
+    updateCatalogQuantitiesInPlace();
+    renderTablesView();
+
+    // 2. Envío idempotente al servidor (con opId único y reintento seguro)
+    const opId = generateOpId();
     enqueueMutation(async () => {
       try {
-        const res = await authFetch(`/api/tables/${targetTableId}/item`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: item.id,
-            name: item.name,
-            price: item.price,
-            qty: 1
-          })
+        const { ok, data } = await authMutateWithRetry(`/api/tables/${targetTableId}/item`, {
+          id: item.id,
+          name: item.name,
+          price: item.price,
+          qty: 1,
+          opId
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+
+        if (!ok || !data.success) {
           playBuzz();
           showToast(`❌ ${escapeHtml((data && data.error) || 'No se pudo guardar el pedido')}`);
+          await syncStateFromServer(true);
           return;
         }
-        if (data.table) {
+
+        // Solo reemplazar con estado del servidor cuando no hay más toques pendientes en cola
+        if (data.table && pendingMutationsCount <= 1) {
           applyUpdatedTable(data.table);
-          const ownerNote = (currentUser && data.table.mesero && data.table.mesero !== currentUser.name)
-            ? ` (apoyo a ${escapeHtml(data.table.mesero)})`
-            : '';
-          showToast(`✅ +1 ${escapeHtml(item.name)} guardado en ${escapeHtml(data.table.name)}${ownerNote}`);
         }
       } catch (err) {
         console.error(err);
         playBuzz();
-        showToast('❌ Sin conexión: no se pudo guardar el plato. Intenta de nuevo.');
+        showToast('❌ Sin conexión con el servidor. Reintentando sincronización...');
+        await syncStateFromServer(true);
       }
     });
   }
@@ -1438,7 +1761,7 @@
             <div class="out-toggle-name">${escapeHtml(p.name)}</div>
             <div class="out-toggle-cat">${escapeHtml(p.category)} • ${formatCOP(p.price)}</div>
           </div>
-          <button class="btn-toggle-stock ${isOut ? 'sold-out' : 'available'}" data-id="${p.id}" data-name="${escapeHtml(p.name)}">
+          <button type="button" class="btn-toggle-stock ${isOut ? 'sold-out' : 'available'}" data-id="${p.id}" data-name="${escapeHtml(p.name)}">
             ${isOut ? '🚫 AGOTADO' : '🟢 Disponible'}
           </button>
         </div>
@@ -1457,13 +1780,8 @@
 
   async function toggleOutOfStock(itemId, itemName) {
     try {
-      const res = await authFetch('/api/out-of-stock/toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemId, itemName })
-      });
-      if (!res.ok) return;
-      const data = await res.json();
+      const { ok, data } = await authMutateWithRetry('/api/out-of-stock/toggle', { itemId, itemName });
+      if (!ok) return;
       outOfStock = data.outOfStock || [];
       updateOutOfStockCountBadge();
       renderOutOfStockModalList();
@@ -1484,19 +1802,34 @@
   });
 
   function openCheckoutReceipt(tableId) {
-    vibrate(35);
-    playBeep(520);
-    currentReceiptTableId = tableId;
-
     const table = tables.find(t => t.id === tableId);
     if (!table) return;
+
+    if (!table.order || table.order.length === 0) {
+      playBuzz();
+      vibrate(40);
+      showToast('⚠️ Agrega al menos un producto a la mesa antes de sacar la cuenta.');
+      return;
+    }
+
+    vibrate(30);
+    playBeep(520);
+    currentReceiptTableId = tableId;
 
     receiptTableNum.textContent = table.name;
     receiptSalon.textContent = table.salon === 'grande' ? 'Salón Grande' : 'Salón Pequeño';
     receiptWaiter.textContent = table.mesero || (currentUser ? currentUser.name : 'Mesero');
 
+    // Restablecer método de pago por defecto a Efectivo al abrir
+    checkoutPaymentMethod = 'Efectivo';
+    document.querySelectorAll('.pay-opt').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-method') === 'Efectivo');
+    });
+    if (cashCalcRow) cashCalcRow.style.display = 'flex';
+
     inputReceivedCash.value = '';
     displayCashChange.textContent = '$0';
+    displayCashChange.classList.remove('text-rose');
 
     updateReceiptCalculations();
     checkoutModal.classList.add('open');
@@ -1524,11 +1857,17 @@
     const grandTotal = items.reduce((s, it) => s + (it.price * it.qty), 0);
     receiptGrandTotal.textContent = formatCOP(grandTotal);
 
-    const received = Number(inputReceivedCash.value) || 0;
-    if (received >= grandTotal && grandTotal > 0) {
-      displayCashChange.textContent = formatCOP(received - grandTotal);
-    } else {
+    const rawVal = inputReceivedCash.value.trim();
+    const received = Number(rawVal) || 0;
+    if (!rawVal || received === 0) {
       displayCashChange.textContent = '$0';
+      displayCashChange.classList.remove('text-rose');
+    } else if (received >= grandTotal && grandTotal > 0) {
+      displayCashChange.textContent = formatCOP(received - grandTotal);
+      displayCashChange.classList.remove('text-rose');
+    } else {
+      displayCashChange.textContent = 'Faltan ' + formatCOP(grandTotal - received);
+      displayCashChange.classList.add('text-rose');
     }
   }
 
@@ -1545,6 +1884,9 @@
       document.querySelectorAll('.pay-opt').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       checkoutPaymentMethod = btn.getAttribute('data-method');
+      if (cashCalcRow) {
+        cashCalcRow.style.display = checkoutPaymentMethod === 'Efectivo' ? 'flex' : 'none';
+      }
     });
   });
 
@@ -1597,17 +1939,20 @@
       return;
     }
 
+    const opId = generateOpId();
     btnConfirmPayAndFree.disabled = true;
+    btnConfirmPayAndFree.textContent = 'Procesando cobro...';
+
     try {
-      const res = await authFetch(`/api/tables/${currentReceiptTableId}/close-bill`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paymentMethod: checkoutPaymentMethod
-        })
+      // Esperar que terminen mutaciones previas de platos antes de cerrar la cuenta
+      await mutationChain;
+
+      const { ok, data } = await authMutateWithRetry(`/api/tables/${currentReceiptTableId}/close-bill`, {
+        paymentMethod: checkoutPaymentMethod,
+        opId
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+
+      if (!ok || !data.success) {
         playBuzz();
         showToast(`❌ ${escapeHtml((data && data.error) || 'No se pudo cerrar la cuenta')}`);
         return;
@@ -1616,18 +1961,24 @@
       if (data.table) {
         applyUpdatedTable(data.table);
       }
+      if (isCamiloUser()) {
+        backupCount += 1;
+        updateBackupBadge();
+      }
+
       checkoutModal.classList.remove('open');
       showToast(`✅ ${escapeHtml(table.name)} pagada, respaldada y liberada`);
       playBeep(750);
 
       if (activeTableId === currentReceiptTableId) {
-        btnHeaderBack.click();
+        exitActiveTableToGrid();
       }
     } catch (err) {
       console.error(err);
       showToast('❌ Error de conexión al cerrar la cuenta.');
     } finally {
       btnConfirmPayAndFree.disabled = false;
+      btnConfirmPayAndFree.textContent = '✅ Pagar y Liberar Mesa';
     }
   });
 
@@ -1651,9 +2002,9 @@
     updateAdminControls();
 
     try {
-      const res = await authFetch('/api/sales');
-      if (!res.ok) return;
-      const salesList = await res.json();
+      const { ok, data } = await authMutateWithRetry('/api/sales/sync', {});
+      if (!ok) return;
+      const salesList = Array.isArray(data.sales) ? data.sales : [];
       const totalSales = salesList.reduce((acc, s) => acc + s.total, 0);
 
       document.getElementById('statSalesTotal').textContent = formatCOP(totalSales);
@@ -1720,10 +2071,9 @@
   async function loadBackupPanelData() {
     if (!isCamiloUser()) return;
     try {
-      const res = await authFetch('/api/admin/closed-bills-backup');
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        backupBillsList.innerHTML = `<div class="text-center text-rose p-3">${escapeHtml(data.error || 'No autorizado')}</div>`;
+      const { ok, data } = await authMutateWithRetry('/api/admin/closed-bills-backup', {});
+      if (!ok || !data.success) {
+        backupBillsList.innerHTML = `<div class="text-center text-rose p-3">${escapeHtml((data && data.error) || 'No autorizado')}</div>`;
         return;
       }
 
@@ -1734,7 +2084,6 @@
       backupStatTotal.textContent = formatCOP(data.totalAmount || 0);
       backupStatCount.textContent = data.count || 0;
 
-      // Chips de resumen por método de pago y mesero
       const chips = [];
       Object.entries(data.byPayment || {}).forEach(([method, sum]) => {
         chips.push(`<span class="backup-chip">💳 ${escapeHtml(method)}: ${formatCOP(sum)}</span>`);
@@ -1808,12 +2157,8 @@
     }).join('');
   }
 
-  if (btnOpenBackupPanel) {
-    btnOpenBackupPanel.addEventListener('click', openBackupPanelModal);
-  }
-  if (btnOpenBackupFromSales) {
-    btnOpenBackupFromSales.addEventListener('click', openBackupPanelModal);
-  }
+  if (btnOpenBackupPanel) btnOpenBackupPanel.addEventListener('click', openBackupPanelModal);
+  if (btnOpenBackupFromSales) btnOpenBackupFromSales.addEventListener('click', openBackupPanelModal);
   if (btnCloseBackupModal) {
     btnCloseBackupModal.addEventListener('click', () => {
       backupPanelModal.classList.remove('open');
@@ -1875,15 +2220,10 @@
       backupResetError.style.display = 'none';
 
       try {
-        const res = await authFetch('/api/admin/closed-bills-backup/reset', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pin })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+        const { ok, data } = await authMutateWithRetry('/api/admin/closed-bills-backup/reset', { pin });
+        if (!ok || !data.success) {
           playBuzz();
-          backupResetError.textContent = data.error || 'Clave incorrecta.';
+          backupResetError.textContent = (data && data.error) || 'Clave incorrecta.';
           backupResetError.style.display = 'block';
           return;
         }
@@ -1943,15 +2283,11 @@
       btnConfirmResetAll.textContent = 'Reiniciando...';
 
       try {
-        const res = await authFetch('/api/tables/reset-all', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({})
-        });
-        const data = await res.json();
+        await mutationChain;
+        const { ok, data } = await authMutateWithRetry('/api/tables/reset-all', {});
         closeResetConfirmModal();
 
-        if (!res.ok || !data.success) {
+        if (!ok || !data.success) {
           showToast(`❌ ${escapeHtml((data && data.error) || 'No autorizado')}`);
           return;
         }
@@ -1960,12 +2296,7 @@
           tables = data.tables;
           renderTablesView();
           if (activeTableId) {
-            activeTableId = null;
-            viewOrderDetail.style.display = 'none';
-            viewTables.style.display = 'block';
-            btnHeaderBack.style.display = 'none';
-            headerOwnerBadge.style.display = 'none';
-            headerTableTitle.textContent = 'Comandas en vivo';
+            exitActiveTableToGrid();
           }
         }
         if (Array.isArray(data.outOfStock)) {
@@ -1997,7 +2328,15 @@
     });
   }
 
-  // Iniciar verificación de sesión al cargar
+  // Registrar/actualizar Service Worker para limpiar cachés viejos en PWA/móviles
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').then(reg => {
+        try { reg.update(); } catch (_) {}
+      }).catch(() => {});
+    });
+  }
+
   bootstrapAuth();
 
 })();
