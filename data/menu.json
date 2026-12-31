@@ -64,152 +64,152 @@
     {
       "category": "Sopas",
       "items": [
-        { "id": "alm-s1", "name": "Mute", "desc": "Sin acompañamiento", "price": 11000 },
-        { "id": "alm-s2", "name": "½ Mute", "desc": "Media porción", "price": 8000 },
-        { "id": "alm-s5", "name": "Pajarilla", "desc": "Sin acompañamiento", "price": 11000 },
-        { "id": "alm-s6", "name": "½ Pajarilla", "desc": "Media porción", "price": 8000 },
-        { "id": "alm-s3", "name": "Mondongo", "desc": "Sin acompañamiento", "price": 12000 },
-        { "id": "alm-s4", "name": "½ Mondongo", "desc": "Media porción", "price": 8000 }
+        { "id": "alm-s1", "name": "Mute", "desc": "Sopa del día - Sin acompañamiento", "price": 12000 },
+        { "id": "alm-s2", "name": "½ Mute", "desc": "½ Sopa del día - Sin acompañamiento", "price": 9000 },
+        { "id": "alm-s5", "name": "Pajarilla", "desc": "Sopa del día - Sin acompañamiento", "price": 12000 },
+        { "id": "alm-s6", "name": "½ Pajarilla", "desc": "½ Sopa del día - Sin acompañamiento", "price": 9000 },
+        { "id": "alm-s3", "name": "Mondongo", "desc": "Sin acompañamiento", "price": 14000 },
+        { "id": "alm-s4", "name": "½ Mondongo", "desc": "Media porción - Sin acompañamiento", "price": 9000 }
       ]
     },
     {
       "category": "Carne a la Llanera",
       "items": [
-        { "id": "alm-ll1", "name": "1 Res 500 gr", "desc": "Papa salada y yuca", "price": 34000 },
-        { "id": "alm-ll2", "name": "½ Res 250 gr", "desc": "Papa salada y yuca", "price": 25000 },
-        { "id": "alm-ll3", "name": "1 Cerdo 500 gr", "desc": "Papa salada y yuca", "price": 36000 },
-        { "id": "alm-ll4", "name": "½ Cerdo 250 gr", "desc": "Papa salada y yuca", "price": 25000 },
-        { "id": "alm-ll5", "name": "1 Mixto 500 gr (½ Res + ½ Cerdo)", "desc": "Papa salada y yuca", "price": 36000 },
-        { "id": "alm-ll6", "name": "Mixta Combinada", "desc": "½ Carne 250gr + ½ Chunchullo + ½ Longaniza", "price": 36000 },
-        { "id": "alm-ll7", "name": "Tres Carnes", "desc": "¼ Pechuga + ¼ Res + ¼ Cerdo + ½ Longaniza + ¼ Plátano", "price": 36000 },
-        { "id": "alm-ll8", "name": "Conejo (1 Pierna + ½ Costilla + Ensalada)", "desc": "Papa salada y yuca", "price": 37000 }
+        { "id": "alm-ll1", "name": "1 Res 500 gr", "desc": "Papa salada y yuca", "price": 36000 },
+        { "id": "alm-ll2", "name": "½ Res 250 gr", "desc": "Papa salada y yuca", "price": 27000 },
+        { "id": "alm-ll3", "name": "1 Cerdo 500 gr", "desc": "Papa salada y yuca", "price": 38000 },
+        { "id": "alm-ll4", "name": "½ Cerdo 250 gr", "desc": "Papa salada y yuca", "price": 27000 },
+        { "id": "alm-ll5", "name": "1 Mixto 500 gr (½ Res + ½ Cerdo)", "desc": "½ Res 250gr + ½ Cerdo 250gr · Papa salada y yuca", "price": 38000 },
+        { "id": "alm-ll6", "name": "Mixta Combinada", "desc": "½ Carne 250gr + ½ Chunchullo + ½ Longaniza · Papa salada y yuca", "price": 38000 },
+        { "id": "alm-ll7", "name": "Tres Carnes", "desc": "¼ Pechuga + ¼ Res + ¼ Cerdo + ½ Longaniza + ¼ Plátano", "price": 38000 },
+        { "id": "alm-ll8", "name": "Conejo (1 Pierna + ½ Costilla + Ensalada)", "desc": "Papa salada y yuca", "price": 42000 }
       ]
     },
     {
       "category": "Carne a la Parrilla",
       "items": [
-        { "id": "alm-pa1", "name": "1 Lomo de Res 600 gr", "desc": "Papa salada, yuca y ensalada", "price": 38000 },
-        { "id": "alm-pa2", "name": "½ Lomo de Res 300 gr", "desc": "Papa salada, yuca y ensalada", "price": 27000 },
-        { "id": "alm-pa3", "name": "1 Lomo de Cerdo 600 gr", "desc": "Papa salada, yuca y ensalada", "price": 38000 },
-        { "id": "alm-pa4", "name": "½ Lomo de Cerdo 300 gr", "desc": "Papa salada, yuca y ensalada", "price": 27000 },
-        { "id": "alm-pa5", "name": "1 Lomo Mixto 600 gr", "desc": "½ Lomo Res 300gr + Lomo Cerdo 300gr", "price": 38000 }
+        { "id": "alm-pa0", "name": "Pierna en Corte Mariposa 350 gr", "desc": "Papa salada, yuca, ensalada + papa criolla", "price": 35000 },
+        { "id": "alm-pa1", "name": "1 Lomo de Res 500 gr", "desc": "Papa salada, yuca y ensalada", "price": 40000 },
+        { "id": "alm-pa2", "name": "½ Lomo de Res 250 gr", "desc": "Papa salada, yuca y ensalada", "price": 29000 },
+        { "id": "alm-pa3", "name": "1 Lomo de Cerdo 500 gr", "desc": "Papa salada, yuca y ensalada", "price": 40000 },
+        { "id": "alm-pa4", "name": "½ Lomo de Cerdo 250 gr", "desc": "Papa salada, yuca y ensalada", "price": 29000 },
+        { "id": "alm-pa5", "name": "1 Lomo Mixto 500 gr", "desc": "Lomo de Res 250gr + Lomo de Cerdo 250gr · Papa salada, yuca y ensalada", "price": 40000 }
       ]
     },
     {
       "category": "Lomos Especiales & Pechugas",
       "items": [
-        { "id": "alm-lo1", "name": "Lomo Res o Cerdo Hawaiano 600 gr", "desc": "Papa francesa, plátano y ensalada", "price": 41000 },
-        { "id": "alm-lo2", "name": "Lomo Res o Cerdo con Champiñones 600 gr", "desc": "Papa francesa, plátano y ensalada", "price": 41000 },
-        { "id": "alm-pe1", "name": "Pechuga a la Plancha 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 35000 },
-        { "id": "alm-pe2", "name": "Pechuga Gratinada 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 39000 },
-        { "id": "alm-pe3", "name": "Pechuga Hawaiana 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 41000 },
-        { "id": "alm-pe4", "name": "Pechuga con Champiñones 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 41000 },
-        { "id": "alm-ch1", "name": "Churrasco (corte gordo) 350 gr", "desc": "Papa francesa, plátano y ensalada", "price": 30000 },
-        { "id": "alm-ch2", "name": "Churrasco de Cerdo 350 gr", "desc": "Papa francesa, plátano y ensalada", "price": 30000 }
+        { "id": "alm-lo1", "name": "Lomo de Res o de Cerdo Hawaiano 500 gr", "desc": "Papa salada, yuca y ensalada", "price": 43000 },
+        { "id": "alm-lo2", "name": "Lomo de Res o de Cerdo con Champiñones 500 gr", "desc": "Papa salada, yuca y ensalada", "price": 45000 },
+        { "id": "alm-ch1", "name": "Churrasco (corte gordo) 350 gr", "desc": "Papa francesa, plátano y ensalada", "price": 35000 },
+        { "id": "alm-ch2", "name": "Churrasco de Cerdo 350 gr", "desc": "Papa francesa, plátano y ensalada", "price": 35000 },
+        { "id": "alm-pe1", "name": "Pechuga a la Plancha 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 37000 },
+        { "id": "alm-pe2", "name": "Pechuga Gratinada 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 41000 },
+        { "id": "alm-pe3", "name": "Pechuga Hawaiana 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 43000 },
+        { "id": "alm-pe4", "name": "Pechuga con Champiñones 400 gr", "desc": "Papa francesa, plátano y ensalada", "price": 45000 }
       ]
     },
     {
       "category": "Hígados y Riñón",
       "items": [
-        { "id": "alm-hi1", "name": "1 Hígado 500 gr", "desc": "Papa salada y yuca", "price": 25000 },
-        { "id": "alm-hi2", "name": "½ Hígado 250 gr", "desc": "Papa salada y yuca", "price": 17000 },
-        { "id": "alm-hi3", "name": "1 Hígado Encebollado 500 gr", "desc": "Papa salada y yuca", "price": 27000 },
-        { "id": "alm-hi4", "name": "½ Hígado Encebollado 250 gr", "desc": "Papa salada y yuca", "price": 19000 },
-        { "id": "alm-hi5", "name": "Riñón", "desc": "Papa salada y yuca", "price": 12000 }
+        { "id": "alm-hi1", "name": "1 Hígado 500 gr", "desc": "Papa salada y yuca", "price": 27000 },
+        { "id": "alm-hi2", "name": "½ Hígado 250 gr", "desc": "Papa salada y yuca", "price": 19000 },
+        { "id": "alm-hi3", "name": "1 Hígado Encebollado 500 gr", "desc": "Papa salada y yuca", "price": 29000 },
+        { "id": "alm-hi4", "name": "½ Hígado Encebollado 250 gr", "desc": "Papa salada y yuca", "price": 21000 },
+        { "id": "alm-hi5", "name": "Riñón", "desc": "Papa salada y yuca", "price": 13000 }
       ]
     },
     {
       "category": "Picadas",
       "items": [
-        { "id": "alm-pic1", "name": "Picada $60.000 (2 Personas)", "desc": "½ Res, ½ Longaniza, ½ Chunchullo, 1 Rellena, 1 Envuelto, 1 Arepa, Papa+Yuca", "price": 60000 },
-        { "id": "alm-pic2", "name": "Picada $85.000", "desc": "1 Mixta 500gr, ½ Longaniza, ½ Chunchullo, 2 Rellenas, 2 Envueltos, 2 Arepas, Papa+Yuca", "price": 85000 },
-        { "id": "alm-pic3", "name": "Picada $108.000", "desc": "1 Res 500gr, ½ Cerdo 250gr, ½ Longaniza, ½ Chunchullo, 2 Rellenas, 2 Envueltos, 2 Arepas", "price": 108000 },
-        { "id": "alm-pic4", "name": "Picada $147.000", "desc": "1 Res 500gr, 1 Cerdo 500gr, 1 Longaniza, 1 Chunchullo, 3 Rellenas, 2 Envueltos, 3 Arepas", "price": 147000 },
-        { "id": "alm-pic5", "name": "Picada $164.000", "desc": "1 Res 500gr, 1 Cerdo 500gr, 1½ Longaniza, 1 Chunchullo, 3 Rellenas, 3 Envueltos, 4 Arepas", "price": 164000 },
-        { "id": "alm-pic6", "name": "Picada $203.000", "desc": "1½ Res 750gr, 1 Cerdo 500gr, 1½ Longaniza, 1 Chunchullo, 4 Rellenas, 4 Envueltos, 5 Arepas", "price": 203000 },
-        { "id": "alm-pic7", "name": "Picada $219.000", "desc": "3 Mixtas 500gr, 2 Longanizas, 1 Chunchullo, 4 Rellenas, 4 Envueltos, 4 Arepas, Papa+Yuca", "price": 219000 },
-        { "id": "alm-pic8", "name": "Picada $284.000", "desc": "4 Mixtas 500gr, 2 Longanizas, 2 Chunchullos, 5 Rellenas, 5 Envueltos, 5 Arepas, Papa+Yuca", "price": 284000 }
+        { "id": "alm-pic1", "name": "Picada $70.000 (2 Personas)", "desc": "½ Res 250gr, ½ Longaniza, ½ Chunchullo, 1 Rellena, 1 Envuelto, 1 Arepa, Papa salada + Yuca", "price": 70000 },
+        { "id": "alm-pic2", "name": "Picada $95.000 (3 Personas)", "desc": "1 Mixta 500gr, ½ Longaniza, ½ Chunchullo, 2 Rellenas, 2 Envueltos, 2 Arepas, Papa salada + Yuca", "price": 95000 },
+        { "id": "alm-pic3", "name": "Picada $125.000", "desc": "1 Res 500gr, 1 Cerdo 250gr, ½ Longaniza, 1 Chunchullo, 2 Rellenas, 2 Envueltos, 2 Arepas, Papa salada + Yuca", "price": 125000 },
+        { "id": "alm-pic4", "name": "Picada $165.000", "desc": "1 Res 500gr, 1 Cerdo 500gr, 1 Longaniza, 1 Chunchullo, 3 Rellenas, 2 Envueltos, 3 Arepas, Papa salada + Yuca", "price": 165000 },
+        { "id": "alm-pic5", "name": "Picada $190.000", "desc": "1 Res 500gr, 1 Cerdo 500gr, 1½ Longaniza, 1 Chunchullo, 3 Rellenas, 3 Envueltos, 4 Arepas, Papa salada + Yuca", "price": 190000 },
+        { "id": "alm-pic6", "name": "Picada $240.000", "desc": "1½ Res 750gr, 1 Cerdo 500gr, 1½ Longaniza, 1 Chunchullo, 4 Rellenas, 4 Envueltos, 5 Arepas, Papa salada + Yuca", "price": 240000 },
+        { "id": "alm-pic7", "name": "Picada $255.000", "desc": "3 Mixtas 500gr, 2 Longanizas, 1 Chunchullo, 4 Rellenas, 4 Envueltos, 4 Arepas, Papa salada + Yuca", "price": 255000 },
+        { "id": "alm-pic8", "name": "Picada $330.000 (10 Personas)", "desc": "4 Mixtas 500gr, 2 Longanizas, 2 Chunchullos, 5 Rellenas, 5 Envueltos, 5 Arepas, Papa salada + Yuca", "price": 330000 }
       ]
     },
     {
       "category": "Pescados",
       "items": [
-        { "id": "alm-pes1", "name": "Bagre Frito 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 36000 },
-        { "id": "alm-pes2", "name": "Bagre en Salsa 500 gr", "desc": "Con papa salada, plátano, arroz y ensalada", "price": 36000 },
-        { "id": "alm-pes3", "name": "Mojarra Frita 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 37000 },
-        { "id": "alm-pes4", "name": "Mojarra en Salsa 500 gr", "desc": "Con papa salada, plátano, arroz y ensalada", "price": 37000 },
-        { "id": "alm-pes5", "name": "Mojarra Gratinada 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 40000 },
-        { "id": "alm-pes6", "name": "Trucha a la Plancha 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 36000 },
-        { "id": "alm-pes7", "name": "Trucha en Salsa 500 gr", "desc": "Con papa salada, plátano, arroz y ensalada", "price": 37000 },
-        { "id": "alm-pes8", "name": "Trucha Gratinada 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 39000 },
-        { "id": "alm-pes9", "name": "Trucha Hawaiana 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 40000 },
-        { "id": "alm-pes10", "name": "Trucha al Ajillo 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 38000 },
-        { "id": "alm-pes11", "name": "Trucha con Champiñones 500 gr", "desc": "Papa francesa, plátano, arroz y ensalada", "price": 40000 }
+        { "id": "alm-pes1", "name": "Bagre Frito 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 39000 },
+        { "id": "alm-pes2", "name": "Bagre en Salsa 500 gr", "desc": "Con papa salada, arroz, plátano y ensalada", "price": 37000 },
+        { "id": "alm-pes3", "name": "Mojarra Frita 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 40000 },
+        { "id": "alm-pes4", "name": "Mojarra en Salsa 500 gr", "desc": "Con papa salada, arroz, plátano y ensalada", "price": 38000 },
+        { "id": "alm-pes5", "name": "Mojarra Gratinada 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 42000 },
+        { "id": "alm-pes6", "name": "Trucha a la Plancha 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 38000 },
+        { "id": "alm-pes7", "name": "Trucha en Salsa 500 gr", "desc": "Con papa salada, arroz, plátano y ensalada", "price": 39000 },
+        { "id": "alm-pes8", "name": "Trucha Gratinada 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 41000 },
+        { "id": "alm-pes9", "name": "Trucha Hawaiana 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 43000 },
+        { "id": "alm-pes10", "name": "Trucha al Ajillo 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 40000 },
+        { "id": "alm-pes11", "name": "Trucha con Champiñones 500 gr", "desc": "Arroz, papa francesa, plátano y ensalada", "price": 45000 }
       ]
     },
     {
       "category": "Otros Platos & Infantil",
       "items": [
-        { "id": "alm-ot1", "name": "Lengua en Salsa (4 Tajadas)", "desc": "Papa salada, yuca, plátano, arroz y ensalada", "price": 27000 },
-        { "id": "alm-ot2", "name": "Cocido Boyacense", "desc": "Cola+nabos+rubas+arveja+habas+mazorca+papa+yuca+arroz", "price": 30000 },
-        { "id": "alm-inf1", "name": "Menú Infantil Pechuga", "desc": "¼ Pechuga + ¼ Plátano + Papa francesa + Arroz", "price": 25000 },
-        { "id": "alm-inf2", "name": "Menú Infantil Salchicha", "desc": "Salchicha + Papa francesa + Plátano relleno", "price": 18000 }
+        { "id": "alm-ot1", "name": "Lengua en Salsa (4 Tajadas)", "desc": "Papa salada, yuca, plátano, arroz y ensalada", "price": 30000 },
+        { "id": "alm-inf1", "name": "Menú Infantil Pechuga", "desc": "¼ Pechuga + ¼ Plátano con queso y bocadillo + Papa francesa + Arroz", "price": 30000 },
+        { "id": "alm-inf2", "name": "Menú Infantil Salchicha", "desc": "Salchicha + Papa francesa + Plátano relleno", "price": 20000 }
       ]
     },
     {
       "category": "Adicionales",
       "items": [
-        { "id": "alm-ad1", "name": "1 Longaniza", "desc": "Al horno", "price": 15000 },
-        { "id": "alm-ad2", "name": "1 Chunchullo", "desc": "Al horno", "price": 15000 },
-        { "id": "alm-ad3", "name": "1 Rellena Sola", "desc": "Al horno", "price": 5000 },
-        { "id": "alm-ad4", "name": "1 Rellena con Papa y Yuca", "desc": "Al horno", "price": 9000 },
-        { "id": "alm-ad5", "name": "1 Plátano Asado", "desc": "Al horno", "price": 5500 },
-        { "id": "alm-ad6", "name": "1 Plátano con Queso y Bocadillo", "desc": "Al horno", "price": 10000 },
-        { "id": "alm-ad7", "name": "1 Arepa", "desc": "Al horno", "price": 4000 },
-        { "id": "alm-ad8", "name": "1 Envuelto", "desc": "Al horno", "price": 5000 },
-        { "id": "alm-ad9", "name": "Porción de Arroz", "desc": "Porción", "price": 6000 },
+        { "id": "alm-ad0", "name": "Patacón con Hogao (x3)", "desc": "3 unidades con hogao", "price": 20000 },
+        { "id": "alm-ad1", "name": "1 Longaniza", "desc": "Al horno", "price": 20000 },
+        { "id": "alm-ad2", "name": "1 Chunchullo", "desc": "Al horno", "price": 20000 },
+        { "id": "alm-ad3", "name": "1 Rellena Sola", "desc": "Al horno", "price": 6000 },
+        { "id": "alm-ad4", "name": "1 Rellena con Papa y Yuca", "desc": "Al horno", "price": 10000 },
+        { "id": "alm-ad5", "name": "1 Plátano Asado", "desc": "Al horno", "price": 7000 },
+        { "id": "alm-ad6", "name": "1 Plátano con Queso y Bocadillo", "desc": "Al horno", "price": 12000 },
+        { "id": "alm-ad7", "name": "1 Arepa", "desc": "Al horno", "price": 5000 },
+        { "id": "alm-ad8", "name": "1 Envuelto", "desc": "Al horno", "price": 7000 },
+        { "id": "alm-ad9", "name": "Porción de Arroz", "desc": "Porción", "price": 7000 },
         { "id": "alm-ad10", "name": "Porción de Papa Salada", "desc": "Porción", "price": 6000 },
         { "id": "alm-ad11", "name": "Porción de Yuca", "desc": "Porción", "price": 6000 },
-        { "id": "alm-ad12", "name": "Porción de Papa a la Francesa", "desc": "Porción", "price": 7000 },
-        { "id": "alm-ad13", "name": "Porción de Papa Criolla", "desc": "Porción", "price": 7000 },
-        { "id": "alm-ad14", "name": "Porción de Ensalada", "desc": "Porción", "price": 6000 }
+        { "id": "alm-ad12", "name": "Porción de Papa a la Francesa", "desc": "Porción", "price": 8000 },
+        { "id": "alm-ad13", "name": "Porción de Papa Criolla", "desc": "Porción", "price": 10000 },
+        { "id": "alm-ad14", "name": "Porción de Ensalada", "desc": "Porción", "price": 7000 }
       ]
     },
     {
       "category": "Bebidas & Gaseosas",
       "items": [
-        { "id": "alm-b1", "name": "Gaseosa 350 ml", "desc": "Botella individual", "price": 3700 },
-        { "id": "alm-b2", "name": "Gaseosa 600 ml", "desc": "Botella personal", "price": 4500 },
-        { "id": "alm-b3", "name": "Gaseosa 1.5 L", "desc": "Botella familiar", "price": 8500 },
-        { "id": "alm-b4", "name": "Cola & Pola 1.5 L", "desc": "Botella familiar", "price": 10000 },
-        { "id": "alm-b5", "name": "Jugo en Caja", "desc": "Cajita personal", "price": 3000 },
-        { "id": "alm-b6", "name": "Mr. Tea 500 ml", "desc": "Té frío", "price": 4500 },
-        { "id": "alm-b7", "name": "Mr. Tea Pequeño 250 ml", "desc": "Té frío personal", "price": 3000 },
-        { "id": "alm-b8", "name": "Gatorade", "desc": "Hidratante", "price": 5000 }
+        { "id": "alm-b1", "name": "Gaseosa 350 ml", "desc": "Botella individual", "price": 4500 },
+        { "id": "alm-b2", "name": "Gaseosa 600 ml", "desc": "Botella personal", "price": 6000 },
+        { "id": "alm-b3", "name": "Gaseosa 1.5 L", "desc": "Botella familiar", "price": 10000 },
+        { "id": "alm-b4", "name": "Cola & Pola 1.5 L", "desc": "Botella familiar", "price": 12000 },
+        { "id": "alm-b5", "name": "Jugo en Caja", "desc": "Cajita personal", "price": 3500 },
+        { "id": "alm-b6", "name": "Mr. Tea 500 ml", "desc": "Té frío", "price": 5000 },
+        { "id": "alm-b7", "name": "Mr. Tea Pequeño 250 ml", "desc": "Té frío personal", "price": 3500 },
+        { "id": "alm-b8", "name": "Gatorade", "desc": "Hidratante", "price": 8000 },
+        { "id": "alm-b9", "name": "Hatsu", "desc": "Té frío Hatsu", "price": 8000 }
       ]
     },
     {
       "category": "Cervezas & Licores",
       "items": [
-        { "id": "alm-cv1", "name": "Águila / Poker", "desc": "Cerveza nacional", "price": 4500 },
-        { "id": "alm-cv2", "name": "Club Colombia", "desc": "Dorada / Roja / Negra", "price": 6000 },
-        { "id": "alm-cv3", "name": "Corona", "desc": "Botella 355ml", "price": 8000 }
+        { "id": "alm-cv1", "name": "Águila / Poker", "desc": "Cerveza nacional", "price": 5500 },
+        { "id": "alm-cv2", "name": "Club Colombia", "desc": "Dorada / Roja / Negra", "price": 7500 },
+        { "id": "alm-cv4", "name": "Águila Light", "desc": "Cerveza nacional", "price": 7500 },
+        { "id": "alm-cv3", "name": "Corona", "desc": "Botella 355 ml", "price": 10000 },
+        { "id": "alm-cv5", "name": "Coronita", "desc": "Botella 210 ml", "price": 5500 }
       ]
     },
     {
       "category": "Aguas & Bebidas Naturales",
       "items": [
-        { "id": "alm-ag1", "name": "Botella de Agua", "desc": "Agua sin gas", "price": 3500 },
-        { "id": "alm-ag2", "name": "Botella de Agua con Gas", "desc": "Agua con gas", "price": 4000 },
-        { "id": "alm-ag3", "name": "Botella de Agua H2OH", "desc": "Agua saborizada", "price": 4000 },
-        { "id": "alm-ag4", "name": "Botella de Agua Pequeña", "desc": "Personal", "price": 2500 },
-        { "id": "alm-bn1", "name": "Jugo en Agua 14 Oz", "desc": "Fruta natural", "price": 7000 },
-        { "id": "alm-bn2", "name": "Jugo en Leche 14 Oz", "desc": "Fruta natural", "price": 8000 },
-        { "id": "alm-bn3", "name": "Limonada Natural 14 Oz", "desc": "Vaso 14 Oz", "price": 6000 },
-        { "id": "alm-bn4", "name": "Jugo de Naranja 14 Oz", "desc": "Natural 14 Oz", "price": 8000 },
-        { "id": "alm-bn5", "name": "Jugo de Mandarina 14 Oz", "desc": "Natural 14 Oz", "price": 8000 },
-        { "id": "alm-ot3", "name": "Zumo de Limón 2 Oz", "desc": "Adicional", "price": 3000 },
-        { "id": "alm-ot4", "name": "Tinto", "desc": "Café caliente", "price": 3000 }
+        { "id": "alm-ag1", "name": "Botella de Agua", "desc": "Agua sin gas", "price": 4000 },
+        { "id": "alm-ag2", "name": "Botella de Agua con Gas", "desc": "Agua con gas", "price": 5000 },
+        { "id": "alm-ag3", "name": "Botella de Agua H2OH", "desc": "Agua saborizada", "price": 5000 },
+        { "id": "alm-bn4", "name": "Jugo de Naranja 14 Oz", "desc": "Natural 14 Oz", "price": 10000 },
+        { "id": "alm-bn5", "name": "Jugo de Mandarina 14 Oz", "desc": "Natural 14 Oz", "price": 10000 },
+        { "id": "alm-bn3", "name": "Limonada Natural 14 Oz", "desc": "Natural 14 Oz", "price": 8000 },
+        { "id": "alm-ot3", "name": "Zumo de Limón", "desc": "Adicional", "price": 3000 }
       ]
     }
   ]
