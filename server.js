@@ -291,6 +291,9 @@ users = users.map((u) => {
   if (u.id === "u2" && name && name.includes("Alejito")) {
     name = "Cristian (Jefe de meseros)";
   }
+  if (u.id === "u5" && name === "Lorena") {
+    name = "Lorena (MotoMami)";
+  }
   return {
     ...u,
     name: name || (def && def.name) || "Usuario",

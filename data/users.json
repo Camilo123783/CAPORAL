@@ -3,5 +3,5 @@
   { "id": "u2", "name": "Cristian (Jefe de meseros)", "role": "mesero", "color": "#10b981", "icon": "", "pin": "69" },
   { "id": "u3", "name": "Ivan (Dario)", "role": "mesero", "color": "#38bdf8", "icon": "", "pin": "iv" },
   { "id": "u4", "name": "Mauricio (MegaMente)", "role": "mesero", "color": "#ec4899", "icon": "", "pin": "mm" },
-  { "id": "u5", "name": "Lorena", "role": "mesero", "color": "#a855f7", "icon": "", "pin": "lor" }
+  { "id": "u5", "name": "Lorena (MotoMami)", "role": "mesero", "color": "#a855f7", "icon": "", "pin": "lo" }
 ]
